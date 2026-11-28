@@ -1,0 +1,49 @@
+# Optional Add-on: Domestic Games / Anti-Cheat / Remote Streaming Direct Rules
+# Enabled via: `python scripts/render-configs.py --with-cn-games`
+# Injected into Layer 3 (BELOW AI/Anti-Fraud Layer 2, ABOVE STUN Layer 4).
+
+# Delta Force (CN)
+- PROCESS-NAME,DeltaForceClient-Win64-Shipping.exe,DIRECT
+- PROCESS-NAME,DeltaForceClient.exe,DIRECT
+- PROCESS-NAME,UnrealCEFSubProcess.exe,DIRECT
+- PROCESS-NAME,MSDKWebLauncher.exe,DIRECT
+- PROCESS-NAME,MSDKWebViewRender.exe,DIRECT
+- PROCESS-NAME,TinyDL.exe,DIRECT
+- PROCESS-NAME,MetaperfCapturer.exe,DIRECT
+# League of Legends (CN)
+- PROCESS-NAME,LeagueClient.exe,DIRECT
+- PROCESS-NAME,LeagueClientUx.exe,DIRECT
+- PROCESS-NAME,LeagueClientUxRender.exe,DIRECT
+- PROCESS-NAME,League of Legends.exe,DIRECT
+# WeGame & Tencent ACE Anti-Cheat
+- PROCESS-NAME,wegame.exe,DIRECT
+- PROCESS-NAME,wegame_env.exe,DIRECT
+- PROCESS-NAME,tgp_daemon.exe,DIRECT
+- PROCESS-NAME,tenio_dl.exe,DIRECT
+- PROCESS-NAME,rail.exe,DIRECT
+- PROCESS-NAME,SGuard64.exe,DIRECT
+- PROCESS-NAME,SGuardSvc64.exe,DIRECT
+- PROCESS-NAME,SGuardUpdate64.exe,DIRECT
+- PROCESS-NAME,ACE-Service64.exe,DIRECT
+- PROCESS-NAME,ACE-Tray.exe,DIRECT
+- PROCESS-NAME,ACE-Helper.exe,DIRECT
+- PROCESS-NAME,ACE-Setup64.exe,DIRECT
+# NetEase UU Remote & Huya Live
+- PROCESS-NAME,GameViewer.exe,DIRECT
+- PROCESS-NAME,GameViewerServer.exe,DIRECT
+- PROCESS-NAME,GameViewerService.exe,DIRECT
+- PROCESS-NAME,GameViewerHealthd.exe,DIRECT
+- PROCESS-NAME,HuyaClient.exe,DIRECT
+- PROCESS-NAME,HuyaExternal.exe,DIRECT
+- PROCESS-NAME,HuyaSvc.exe,DIRECT
+# Core Game / Anti-Cheat / Tencent Cloud Domains
+- DOMAIN-SUFFIX,wegame.com.cn,DIRECT
+- DOMAIN-SUFFIX,anticheatexpert.com,DIRECT
+- DOMAIN-SUFFIX,tencent-cloud.com,DIRECT
+- DOMAIN-SUFFIX,tencent-cloud.net,DIRECT
+- DOMAIN-SUFFIX,qcloud.com,DIRECT
+- DOMAIN-SUFFIX,myqcloud.com,DIRECT
+- DOMAIN-SUFFIX,gcloudsdk.com,DIRECT
+- DOMAIN-SUFFIX,iegcom.com,DIRECT
+- DOMAIN-SUFFIX,tfogc.com,DIRECT
+- DOMAIN-SUFFIX,uu.163.com,DIRECT

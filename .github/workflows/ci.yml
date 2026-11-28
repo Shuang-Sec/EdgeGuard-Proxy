@@ -1,0 +1,55 @@
+name: EdgeGuard-Proxy CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for sanitization scan)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Run strict privacy & sanitization gate (files + full git history)
+        run: python3 scripts/audit-sanitization.py --check-git-history
+
+      - name: Compile-check Python scripts
+        run: python3 -m py_compile scripts/render-configs.py scripts/verify-client.py scripts/chaos-udp-failover.py scripts/audit-sanitization.py
+
+      - name: Render example server & client configs (standard + CN-games addon)
+        run: |
+          python3 scripts/render-configs.py --example-check --output-dir .tmp-ci-std
+          python3 scripts/render-configs.py --example-check --with-cn-games --output-dir .tmp-ci-games
+
+      - name: Validate shell scripts syntax & ShellCheck
+        run: |
+          bash -n scripts/install-server.sh
+          bash -n .tmp-ci-games/server/cert-sync/sync-caddy-hysteria2-cert.sh
+          bash -n .tmp-ci-games/server/firewall/hysteria2-firewall
+          bash -n .tmp-ci-games/server/firewall/hysteria2-firewall-remove
+          shellcheck -S warning scripts/install-server.sh .tmp-ci-games/server/cert-sync/sync-caddy-hysteria2-cert.sh .tmp-ci-games/server/firewall/hysteria2-firewall .tmp-ci-games/server/firewall/hysteria2-firewall-remove
+
+      - name: Validate rendered configs with official Mihomo core
+        run: |
+          MIHOMO_URL="$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].startswith('mihomo-linux-amd64-v') and a['name'].endswith('.gz')]; print(urls[0])")"
+          curl -fsSL "${MIHOMO_URL}" -o /tmp/mihomo.gz
+          gunzip -f /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+          mkdir -p /tmp/mihomo-dir
+          curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat -o /tmp/mihomo-dir/geosite.dat
+          curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat -o /tmp/mihomo-dir/geoip.dat
+          /tmp/mihomo -d /tmp/mihomo-dir -t -f .tmp-ci-std/client/windows-clash-verge/profile.yaml
+          /tmp/mihomo -d /tmp/mihomo-dir -t -f .tmp-ci-games/client/windows-clash-verge/profile.yaml

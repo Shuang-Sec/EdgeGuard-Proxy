@@ -1,0 +1,12 @@
+[Unit]
+Description=EdgeGuard-Proxy Firewall & UDP Port-Hopping NAT Rules
+Before=hysteria2.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hysteria2-firewall
+ExecStop=/usr/local/sbin/hysteria2-firewall-remove
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DOMAIN="__PROXY_DOMAIN__"
+DST_DIR="/etc/hysteria2/certs"
+DST_CRT="${DST_DIR}/${DOMAIN}.crt"
+DST_KEY="${DST_DIR}/${DOMAIN}.key"
+
+SRC_CRT="$(find /var/lib/caddy/.local/share/caddy/certificates -type f -name "${DOMAIN}.crt" 2>/dev/null | head -n 1 || true)"
+SRC_KEY="$(find /var/lib/caddy/.local/share/caddy/certificates -type f -name "${DOMAIN}.key" 2>/dev/null | head -n 1 || true)"
+
+if [[ -z "${SRC_CRT}" || -z "${SRC_KEY}" ]]; then
+  echo "Caddy cert for ${DOMAIN} not yet present; skipping sync."
+  exit 0
+fi
+
+openssl x509 -in "${SRC_CRT}" -noout >/dev/null
+
+install -d -m 0750 -o root -g hysteria "${DST_DIR}"
+
+if [[ -f "${DST_CRT}" && -f "${DST_KEY}" ]] && cmp -s "${SRC_CRT}" "${DST_CRT}" && cmp -s "${SRC_KEY}" "${DST_KEY}"; then
+  echo "Hysteria 2 cert for ${DOMAIN} is already up-to-date."
+  exit 0
+fi
+
+install -m 0640 -o root -g hysteria "${SRC_CRT}" "${DST_CRT}.tmp"
+install -m 0640 -o root -g hysteria "${SRC_KEY}" "${DST_KEY}.tmp"
+mv -f "${DST_CRT}.tmp" "${DST_CRT}"
+mv -f "${DST_KEY}.tmp" "${DST_KEY}"
+echo "Synced updated Caddy TLS cert for ${DOMAIN} -> ${DST_DIR}"
+
+if systemctl is-active --quiet hysteria2.service; then
+  systemctl restart hysteria2.service
+  systemctl is-active --quiet hysteria2.service
+  echo "Restarted hysteria2.service to load updated TLS certificate."
+fi

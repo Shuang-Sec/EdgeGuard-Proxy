@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RULE_MAIN=(-p udp --dport __HY2_PORT__ -m comment --comment edgeguard-hy2-main -j ACCEPT)
+RULE_HOP_IN=(-p udp --dport __HY2_HOP_START__:__HY2_HOP_END__ -m comment --comment edgeguard-hy2-hop -j ACCEPT)
+RULE_HOP_NAT=(-p udp --dport __HY2_HOP_START__:__HY2_HOP_END__ -m comment --comment edgeguard-hy2-hop-nat -j REDIRECT --to-ports __HY2_PORT__)
+
+iptables -C INPUT "${RULE_MAIN[@]}" 2>/dev/null && iptables -D INPUT "${RULE_MAIN[@]}" || true
+iptables -C INPUT "${RULE_HOP_IN[@]}" 2>/dev/null && iptables -D INPUT "${RULE_HOP_IN[@]}" || true
+iptables -t nat -C PREROUTING "${RULE_HOP_NAT[@]}" 2>/dev/null && iptables -t nat -D PREROUTING "${RULE_HOP_NAT[@]}" || true

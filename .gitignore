@@ -1,0 +1,29 @@
+# Local secrets and rendered configs (NEVER commit)
+.env
+.env.local
+.env.*.local
+dist/
+.tmp-*/
+*.local.yaml
+*.local.yml
+*.local.json
+*.bak
+*.bak-*
+
+# Certificates and private keys
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+certs/
+
+# Runtime logs and caches
+*.log
+logs/
+ruleset/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+Thumbs.db

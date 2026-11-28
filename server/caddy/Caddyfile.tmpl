@@ -1,0 +1,51 @@
+{
+	admin off
+	log {
+		level WARN
+	}
+}
+
+(sec_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+(access_log) {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20mb
+			roll_keep 5
+			roll_keep_for 168h
+		}
+		format json
+	}
+}
+
+# Primary masquerade host + hidden WebSocket upgrade reverse proxy to local Xray
+# - Ordinary HTTPS GET to `/` serves the static masquerade site (HTTP 200).
+# - Active probers hitting `__WS_PATH__` without WebSocket Upgrade headers receive HTTP 404.
+# - TLS certificate is automatically renewed by Caddy and synced to Hysteria 2 daily.
+__PROXY_DOMAIN__ {
+	import sec_headers
+	import access_log
+
+	@vless_ws {
+		path __WS_PATH__
+		header Upgrade websocket
+	}
+	handle @vless_ws {
+		reverse_proxy 127.0.0.1:__XRAY_LOCAL_PORT__ {
+			flush_interval -1
+			header_up -X-Forwarded-For
+		}
+	}
+
+	handle {
+		root * /var/www/edgeguard-masq
+		file_server
+	}
+}

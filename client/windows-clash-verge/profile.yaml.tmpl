@@ -1,0 +1,207 @@
+# EdgeGuard-Proxy — Clash Verge Rev (Mihomo) Profile Template
+# Features:
+#   - Pure-IP server endpoints (0 DNS bootstrap dependency -> immune to circular DNS deadlock)
+#   - Strict SNI TLS certificate verification against your real Let's Encrypt domain
+#   - Same-VPS dual-protocol auto-failover (Hysteria 2 UDP primary -> VLESS TCP 443 fallback)
+#   - 8-layer zero-leak AI / anti-fraud routing (`GEOIP,CN,DIRECT,no-resolve`, strict whitelist catch-all)
+mode: rule
+log-level: info
+geodata-mode: true
+find-process-mode: strict
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+proxies:
+- name: Primary-Hysteria2
+  type: hysteria2
+  server: __VPS_IP__
+  port: __HY2_PORT__
+  ports: __HY2_HOP_START__-__HY2_HOP_END__
+  hop-interval: __HY2_HOP_INTERVAL__
+  password: __HY2_PASSWORD__
+  up: __PC_UP_MBPS__ Mbps
+  down: __PC_DOWN_MBPS__ Mbps
+  sni: __PROXY_DOMAIN__
+  skip-cert-verify: false
+  udp: true
+
+- name: Fallback-VLESS-TCP443
+  type: vless
+  server: __VPS_IP__
+  port: 443
+  uuid: __XRAY_UUID__
+  tls: true
+  servername: __PROXY_DOMAIN__
+  skip-cert-verify: false
+  client-fingerprint: chrome
+  alpn:
+  - http/1.1
+  udp: true
+  network: ws
+  ws-opts:
+    path: __WS_PATH__
+    headers:
+      Host: __PROXY_DOMAIN__
+
+proxy-groups:
+- name: Auto-Failover
+  type: fallback
+  proxies:
+  - Primary-Hysteria2
+  - Fallback-VLESS-TCP443
+  url: https://www.gstatic.com/generate_204
+  interval: 15
+  timeout: 3000
+  lazy: false
+- name: PROXY
+  type: select
+  proxies:
+  - Auto-Failover
+  - Primary-Hysteria2
+  - Fallback-VLESS-TCP443
+  - DIRECT
+- name: AI
+  type: select
+  proxies:
+  - Auto-Failover
+  - Primary-Hysteria2
+  - Fallback-VLESS-TCP443
+
+rules:
+# 1. Own VPS & Private LAN Direct (prevents routing loops and deadlock)
+- DOMAIN,__PROXY_DOMAIN__,DIRECT
+__EXTRA_DIRECT_RULES__
+- IP-CIDR,__VPS_IP__/32,DIRECT,no-resolve
+- GEOSITE,private,DIRECT
+- GEOIP,private,DIRECT,no-resolve
+
+# 2. AI Core + Anti-Fraud / Fingerprinting / CAPTCHA / Telemetry / Auth / Billing / IP Checkers
+#    Explicitly placed ABOVE all domestic domain and process rules to eliminate IP mismatch
+- GEOSITE,anthropic,AI
+- GEOSITE,openai,AI
+- GEOSITE,google-gemini,AI
+- DOMAIN-SUFFIX,claude.ai,AI
+- DOMAIN-SUFFIX,claude.com,AI
+- DOMAIN-SUFFIX,anthropic.com,AI
+- DOMAIN-SUFFIX,claudeusercontent.com,AI
+- DOMAIN-SUFFIX,claudemcpclient.com,AI
+- DOMAIN-SUFFIX,chatgpt.com,AI
+- DOMAIN-SUFFIX,openai.com,AI
+- DOMAIN-SUFFIX,oaistatic.com,AI
+- DOMAIN-SUFFIX,oaiusercontent.com,AI
+- DOMAIN-SUFFIX,sora.com,AI
+- DOMAIN-SUFFIX,gemini.google.com,AI
+- DOMAIN-SUFFIX,aistudio.google.com,AI
+- DOMAIN-SUFFIX,generativelanguage.googleapis.com,AI
+- DOMAIN-SUFFIX,notebooklm.google.com,AI
+- DOMAIN-SUFFIX,x.ai,AI
+- DOMAIN-SUFFIX,grok.com,AI
+- DOMAIN-SUFFIX,cursor.sh,AI
+- DOMAIN-SUFFIX,cursor.com,AI
+- DOMAIN-SUFFIX,perplexity.ai,AI
+- DOMAIN-SUFFIX,poe.com,AI
+- DOMAIN-SUFFIX,copilot.microsoft.com,AI
+- DOMAIN-SUFFIX,githubcopilot.com,AI
+- DOMAIN-SUFFIX,challenges.cloudflare.com,AI
+- DOMAIN-SUFFIX,cloudflareinsights.com,AI
+- DOMAIN-SUFFIX,recaptcha.net,AI
+- DOMAIN-SUFFIX,hcaptcha.com,AI
+- DOMAIN-SUFFIX,arkoselabs.com,AI
+- DOMAIN-SUFFIX,funcaptcha.com,AI
+- DOMAIN-SUFFIX,sift.com,AI
+- DOMAIN-SUFFIX,siftscience.com,AI
+- DOMAIN-SUFFIX,fingerprint.com,AI
+- DOMAIN-SUFFIX,fpjs.io,AI
+- DOMAIN-SUFFIX,openfpcdn.io,AI
+- DOMAIN-SUFFIX,castle.io,AI
+- DOMAIN-SUFFIX,sardine.ai,AI
+- DOMAIN-SUFFIX,forter.com,AI
+- DOMAIN-SUFFIX,online-metrix.net,AI
+- DOMAIN-SUFFIX,datadoghq.com,AI
+- DOMAIN-SUFFIX,browser-intake-datadoghq.com,AI
+- DOMAIN-SUFFIX,datadoghq-browser-agent.com,AI
+- DOMAIN-SUFFIX,statsig.com,AI
+- DOMAIN-SUFFIX,statsigapi.net,AI
+- DOMAIN-SUFFIX,featuregates.org,AI
+- DOMAIN-SUFFIX,featureassets.org,AI
+- DOMAIN-SUFFIX,prodregistryv2.org,AI
+- DOMAIN-SUFFIX,beyondwickedmapping.org,AI
+- DOMAIN-SUFFIX,launchdarkly.com,AI
+- DOMAIN-SUFFIX,sentry.io,AI
+- DOMAIN-SUFFIX,segment.io,AI
+- DOMAIN-SUFFIX,segment.com,AI
+- DOMAIN-SUFFIX,amplitude.com,AI
+- DOMAIN-SUFFIX,mixpanel.com,AI
+- DOMAIN-SUFFIX,posthog.com,AI
+- DOMAIN-SUFFIX,braze.com,AI
+- DOMAIN-SUFFIX,intercom.io,AI
+- DOMAIN-SUFFIX,intercomcdn.com,AI
+- DOMAIN-SUFFIX,intercomassets.com,AI
+- DOMAIN-SUFFIX,auth0.com,AI
+- DOMAIN-SUFFIX,workos.com,AI
+- DOMAIN-SUFFIX,clerk.com,AI
+- DOMAIN-SUFFIX,accounts.google.com,AI
+- DOMAIN-SUFFIX,gstatic.com,AI
+- DOMAIN-SUFFIX,googleapis.com,AI
+- DOMAIN-SUFFIX,stripe.com,AI
+- DOMAIN-SUFFIX,stripe.network,AI
+- DOMAIN-SUFFIX,stripecdn.com,AI
+- DOMAIN-SUFFIX,ipify.org,AI
+- DOMAIN-SUFFIX,ipinfo.io,AI
+- DOMAIN-SUFFIX,ip-api.com,AI
+- DOMAIN-SUFFIX,ipleak.net,AI
+- DOMAIN-SUFFIX,browserleaks.com,AI
+- DOMAIN-SUFFIX,ping0.cc,AI
+- DOMAIN-SUFFIX,ip.sb,AI
+- DOMAIN-SUFFIX,ifconfig.me,AI
+- DOMAIN-SUFFIX,ident.me,AI
+- DOMAIN-SUFFIX,icanhazip.com,AI
+- DOMAIN-SUFFIX,whoer.net,AI
+
+# 3. Domestic Messaging & High-Bandwidth Desktop Apps Direct
+#    Placed BELOW AI Layer 2 and ABOVE STUN Layer 4 so local voice/NAT traversal stays direct
+- PROCESS-NAME,Weixin.exe,DIRECT
+- PROCESS-NAME,WeChat.exe,DIRECT
+- PROCESS-NAME,WeChatAppEx.exe,DIRECT
+- PROCESS-NAME,QQ.exe,DIRECT
+- PROCESS-NAME,QQEX.exe,DIRECT
+- DOMAIN-SUFFIX,weixin.qq.com,DIRECT
+- DOMAIN-SUFFIX,qq.com,DIRECT
+- DOMAIN-SUFFIX,wechat.com,DIRECT
+- DOMAIN-SUFFIX,tencent.com,DIRECT
+- DOMAIN-SUFFIX,qpic.cn,DIRECT
+- DOMAIN-SUFFIX,gtimg.cn,DIRECT
+- DOMAIN-SUFFIX,qlogo.cn,DIRECT
+- DOMAIN-SUFFIX,idqqimg.com,DIRECT
+- DOMAIN-SUFFIX,tenpay.com,DIRECT
+- DOMAIN-SUFFIX,weixinbridge.com,DIRECT
+__CN_GAME_RULES__
+
+# 4. WebRTC / STUN / TURN Lock (prevents browser UDP real-IP leaks)
+- DOMAIN-KEYWORD,stun,PROXY
+- DST-PORT,3478,PROXY
+- DST-PORT,5349,PROXY
+- DST-PORT,19302,PROXY
+- DST-PORT,19305,PROXY
+- DST-PORT,19306,PROXY
+- DST-PORT,19307,PROXY
+- DST-PORT,19308,PROXY
+- DST-PORT,19309,PROXY
+
+# 5. Explicit Domestic Exceptions (prevent misrouting via geolocation-!cn)
+- DOMAIN,cn.bing.com,DIRECT
+
+# 6. Known Overseas Services (FakeIP + remote VPS resolution, 0 local DNS leaks)
+- GEOSITE,cloudflare,PROXY
+- GEOSITE,google,PROXY
+- GEOSITE,github,PROXY
+- GEOSITE,geolocation-!cn,PROXY
+
+# 7. Explicit China Mainland Domains & Literal IPs
+#    IMPORTANT: `no-resolve` ensures unknown overseas domains NEVER trigger local DNS lookups
+- GEOSITE,cn,DIRECT
+- GEOIP,CN,DIRECT,no-resolve
+
+# 8. Strict Whitelist Catch-All (all unknown/newly-registered domains default to VPS proxy)
+- MATCH,PROXY

@@ -1,0 +1,51 @@
+# EdgeGuard-Proxy Hysteria 2 Server Configuration Template
+# TLS certificates are owned by Caddy and atomically synced to /etc/hysteria2/certs/.
+listen: :__HY2_PORT__
+
+tls:
+  cert: /etc/hysteria2/certs/__PROXY_DOMAIN__.crt
+  key: /etc/hysteria2/certs/__PROXY_DOMAIN__.key
+
+auth:
+  type: password
+  password: __HY2_PASSWORD__
+
+bandwidth:
+  up: __SERVER_UP_MBPS__ mbps
+  down: __SERVER_DOWN_MBPS__ mbps
+
+quic:
+  initStreamReceiveWindow: 8388608
+  maxStreamReceiveWindow: 8388608
+  initConnReceiveWindow: 20971520
+  maxConnReceiveWindow: 20971520
+  maxIdleTimeout: 60s
+  maxIncomingStreams: 1024
+  disablePathMTUDiscovery: false
+
+# Strictly lock egress to IPv4 so primary (Hy2) and fallback (VLESS) share the exact same exit IP
+outbounds:
+  - name: direct_v4
+    type: direct
+    direct:
+      mode: 4
+
+masquerade:
+  type: file
+  file:
+    dir: /var/www/edgeguard-masq
+
+# Block loopback, RFC 1918 private networks, link-local, and CGNAT to prevent SSRF/pivoting
+acl:
+  inline:
+    - reject(127.0.0.0/8)
+    - reject(::1/128)
+    - reject(10.0.0.0/8)
+    - reject(172.16.0.0/12)
+    - reject(192.168.0.0/16)
+    - reject(169.254.0.0/16)
+    - reject(100.64.0.0/10)
+    - reject(fc00::/7)
+    - reject(fe80::/10)
+    - reject(localhost)
+    - direct_v4(all)

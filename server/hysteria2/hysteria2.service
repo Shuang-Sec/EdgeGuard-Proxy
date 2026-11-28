@@ -1,0 +1,24 @@
+[Unit]
+Description=Hysteria 2 Personal Proxy (EdgeGuard-Proxy Primary)
+Documentation=https://v2.hysteria.network/
+After=network-online.target hysteria2-firewall.service
+Wants=network-online.target
+Requires=hysteria2-firewall.service
+
+[Service]
+Type=simple
+User=hysteria
+Group=hysteria
+WorkingDirectory=/etc/hysteria2
+ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria2/server.yaml
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/hysteria2 /var/www/edgeguard-masq
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

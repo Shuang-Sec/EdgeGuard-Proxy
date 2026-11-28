@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily sync of Caddy TLS certificate to Hysteria 2
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

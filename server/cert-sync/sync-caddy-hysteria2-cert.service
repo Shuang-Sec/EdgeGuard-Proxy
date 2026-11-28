@@ -1,0 +1,7 @@
+[Unit]
+Description=Sync Caddy TLS certificate to Hysteria 2 (EdgeGuard-Proxy)
+After=caddy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sync-caddy-hysteria2-cert.sh
