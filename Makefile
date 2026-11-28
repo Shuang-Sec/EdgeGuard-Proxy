@@ -48,4 +48,4 @@ hooks:
 	bash scripts/install-git-hooks.sh
 
 clean:
-	rm -rf .tmp-check .tmp-check-ws .tmp-check-xhttp .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-xhttp-pu
+	rm -rf .tmp-check .tmp-check-ws .tmp-check-xhttp .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-xhttp-pu .tmp-ci-xhttp-auto

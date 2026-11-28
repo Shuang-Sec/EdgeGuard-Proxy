@@ -35,6 +35,20 @@ from pathlib import Path
 from typing import Any
 
 IPV4_REDACT_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+IPV6_REDACT_RE = re.compile(
+    r"(?<![A-Za-z0-9:])(?:"
+    r"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,7}:"
+    r"|:(?::[0-9a-fA-F]{1,4}){1,7}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}"
+    r"|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}"
+    r")(?![A-Za-z0-9:])"
+)
+EMAIL_REDACT_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 UUID_REDACT_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 HEX_REDACT_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
 
@@ -53,8 +67,10 @@ def parse_env_file(path: Path) -> dict[str, str]:
 
 
 def sanitize_text(text: str) -> str:
-    """Strip any accidental IPv4, UUID, or 32+ hex secret from outbound alert text."""
+    """Strip any accidental IPv4, IPv6, email, UUID, or 32+ hex secret from outbound alert text."""
     out = IPV4_REDACT_RE.sub("[redacted-ip]", text)
+    out = IPV6_REDACT_RE.sub("[redacted-ip]", out)
+    out = EMAIL_REDACT_RE.sub("[redacted-email]", out)
     out = UUID_REDACT_RE.sub("[redacted-uuid]", out)
     out = HEX_REDACT_RE.sub("[redacted-secret]", out)
     return out
@@ -279,7 +295,7 @@ def compute_feishu_sign(timestamp_str: str, secret: str) -> str:
     return base64.b64encode(digest).decode("utf-8")
 
 
-def post_json(url: str, body: dict[str, Any], headers: dict[str, str] | None = None, timeout: int = 10) -> int:
+def post_json(url: str, body: dict[str, Any], headers: dict[str, str] | None = None, timeout: int = 10) -> tuple[int, str]:
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req_headers = {
         "Content-Type": "application/json; charset=utf-8",
@@ -289,7 +305,20 @@ def post_json(url: str, body: dict[str, Any], headers: dict[str, str] | None = N
         req_headers.update(headers)
     req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return int(resp.getcode() or 200)
+        code = int(resp.getcode() or 200)
+        raw_body = resp.read(65536).decode("utf-8", errors="replace")
+        return code, raw_body
+
+
+def _parse_json_object(raw_body: str) -> dict[str, Any] | None:
+    stripped = raw_body.strip()
+    if not stripped:
+        return None
+    try:
+        obj = json.loads(stripped)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
 
 
 def dispatch_notifications(
@@ -310,11 +339,15 @@ def dispatch_notifications(
             headers: dict[str, str] = {}
             bearer = cfg.get("ALERT_WEBHOOK_BEARER_TOKEN", "").strip()
             if bearer:
+                if any(ch in bearer for ch in ("\r", "\n")):
+                    raise ValueError("Invalid control character in ALERT_WEBHOOK_BEARER_TOKEN.")
                 headers["Authorization"] = f"Bearer {bearer}"
             if dry_run:
                 sent.append("webhook(dry-run)")
             else:
-                post_json(webhook_url, payload, headers=headers)
+                status, _ = post_json(webhook_url, payload, headers=headers)
+                if not (200 <= status < 300):
+                    raise RuntimeError(f"http_{status}")
                 sent.append("webhook")
         except Exception as exc:
             errors.append(f"webhook failed: {type(exc).__name__}")
@@ -334,7 +367,13 @@ def dispatch_notifications(
             if dry_run:
                 sent.append("telegram(dry-run)")
             else:
-                post_json(tg_url, tg_body)
+                status, raw_body = post_json(tg_url, tg_body)
+                if not (200 <= status < 300):
+                    raise RuntimeError(f"http_{status}")
+                resp_obj = _parse_json_object(raw_body)
+                if resp_obj is None or resp_obj.get("ok") is not True:
+                    err_code = resp_obj.get("error_code", "unknown") if isinstance(resp_obj, dict) else "invalid_json"
+                    raise RuntimeError(f"telegram_api_error_{err_code}")
                 sent.append("telegram")
         except Exception as exc:
             errors.append(f"telegram failed: {type(exc).__name__}")
@@ -355,7 +394,16 @@ def dispatch_notifications(
             if dry_run:
                 sent.append("feishu(dry-run)")
             else:
-                post_json(feishu_url, feishu_body)
+                status, raw_body = post_json(feishu_url, feishu_body)
+                if not (200 <= status < 300):
+                    raise RuntimeError(f"http_{status}")
+                resp_obj = _parse_json_object(raw_body)
+                # Feishu returns HTTP 200 even on signature/payload errors with non-zero code/StatusCode.
+                if isinstance(resp_obj, dict):
+                    code = resp_obj.get("code")
+                    status_code = resp_obj.get("StatusCode")
+                    if (code is not None and code != 0) or (status_code is not None and status_code != 0):
+                        raise RuntimeError(f"feishu_api_error_{code if code is not None else status_code}")
                 sent.append("feishu")
         except Exception as exc:
             errors.append(f"feishu failed: {type(exc).__name__}")
@@ -388,9 +436,13 @@ def save_state(state_path: Path | None, state: dict[str, Any]) -> None:
     if state_path is None:
         return
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(state_path, "w", encoding="utf-8", newline="\n") as f:
+    tmp_path = state_path.with_name(f".{state_path.name}.tmp.{os.getpid()}")
+    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(state, f, indent=2)
         f.write("\n")
+    os.replace(tmp_path, state_path)
+    if os.name != "nt":
+        os.chmod(state_path, 0o600)
 
 
 def main() -> int:
@@ -476,8 +528,10 @@ def main() -> int:
         dry_run=args.dry_run,
     )
 
-    if not args.dry_run and not errors:
+    if not args.dry_run and not errors and sent:
         save_state(state_path, new_state)
+    elif not args.dry_run and not errors and not sent:
+        print("[edgeguard-monitor] WARNING: no alert channels configured; cooldown state not updated.")
 
     print(f"[edgeguard-monitor] action={action} alerts={len(alerts)} sent={sent or ['none']} errors={errors or ['none']}")
     return 1 if errors else 0

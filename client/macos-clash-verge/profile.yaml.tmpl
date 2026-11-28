@@ -20,7 +20,7 @@ proxies:
   port: __HY2_PORT__
   ports: __HY2_HOP_START__-__HY2_HOP_END__
   hop-interval: __HY2_HOP_INTERVAL__
-  password: __HY2_PASSWORD__
+  password: "__HY2_PASSWORD__"
   up: __PC_UP_MBPS__ Mbps
   down: __PC_DOWN_MBPS__ Mbps
   sni: __PROXY_DOMAIN__
@@ -149,6 +149,7 @@ __EXTRA_DIRECT_RULES__
 - PROCESS-NAME,WeChat,DIRECT
 - PROCESS-NAME,QQ,DIRECT
 - PROCESS-NAME,WeCom,DIRECT
+- PROCESS-NAME,WXWork,DIRECT
 - PROCESS-NAME,DingTalk,DIRECT
 - PROCESS-NAME,Feishu,DIRECT
 - DOMAIN-SUFFIX,icloud.com.cn,DIRECT

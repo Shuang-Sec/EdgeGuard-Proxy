@@ -22,9 +22,38 @@ qr_mod = load_module("lan_qr_share", "scripts/lan-qr-share.py")
 
 
 def decode_qr_byte_payload(mat: list[list[int]]) -> str:
-    """Independent ISO/IEC 18004 pixel decoder & GF(256) RS syndrome verifier."""
+    """Independent ISO/IEC 18004 pixel decoder, structural verifier & GF(256) RS syndrome verifier."""
     size = len(mat)
     ver = (size - 17) // 4
+
+    # Strictly verify ISO/IEC 18004 timing patterns (catches clobbered (6,8)/(8,6)!)
+    for i in range(8, size - 8):
+        expected_timing = 1 if i % 2 == 0 else 0
+        assert mat[6][i] == expected_timing, f"Horizontal timing mismatch at (6, {i})"
+        assert mat[i][6] == expected_timing, f"Vertical timing mismatch at ({i}, 6)"
+
+    # Strictly verify fixed dark module and all 3 finder patterns + white separators
+    assert mat[size - 8][8] == 1, "Fixed dark module (size-8, 8) must be 1"
+    for fr, fc in ((3, 3), (3, size - 4), (size - 4, 3)):
+        for dr in range(-4, 5):
+            for dc in range(-4, 5):
+                r, c = fr + dr, fc + dc
+                if 0 <= r < size and 0 <= c < size:
+                    dist = max(abs(dr), abs(dc))
+                    exp = 1 if (dist != 2 and dist != 4) else 0
+                    assert mat[r][c] == exp, f"Finder/separator mismatch at ({r}, {c})"
+
+    # Verify version information blocks match ISO BCH(18,6) for V7+
+    if ver >= 7:
+        exp_vbits = qr_mod._qr_version_bits(ver)
+        got_bl = 0
+        got_tr = 0
+        for i in range(18):
+            a = size - 11 + (i % 3)
+            b = i // 3
+            got_bl |= mat[a][b] << i
+            got_tr |= mat[b][a] << i
+        assert got_bl == exp_vbits and got_tr == exp_vbits, f"Version info mismatch for V{ver}"
 
     fbits_a = 0
     for i in range(6):
@@ -150,8 +179,18 @@ class TestLanQrShare(unittest.TestCase):
         expected_fmt_l = [0x77C4, 0x72F3, 0x7DAA, 0x789D, 0x662F, 0x6318, 0x6C41, 0x6976]
         self.assertEqual([qr_mod._qr_format_bits(m) for m in range(8)], expected_fmt_l)
 
-        # ISO/IEC 18004 Annex D version BCH table for V7-V10
-        for ver, exp in {7: 0x07C94, 8: 0x085BC, 9: 0x09A99, 10: 0x0A4D3}.items():
+        # ISO/IEC 18004 Annex D version BCH table for V7-V15
+        for ver, exp in {
+            7: 0x07C94,
+            8: 0x085BC,
+            9: 0x09A99,
+            10: 0x0A4D3,
+            11: 0x0BBF6,
+            12: 0x0C762,
+            13: 0x0D847,
+            14: 0x0E60D,
+            15: 0x0F928,
+        }.items():
             self.assertEqual(qr_mod._qr_version_bits(ver), exp)
 
         samples = [
@@ -159,19 +198,49 @@ class TestLanQrShare(unittest.TestCase):
             "http://192.168.1.100:54321/SampleToken_1234567890/clashmi-ios.yaml",
             "clash://install-config?url=http%3A%2F%2F192.168.1.100%3A54321%2Ftok%2Fflclash-android.yaml&name=EdgeGuard-android",
             "a" * 260,
+            "b" * 350,
+            "c" * 520,
         ]
         for s in samples:
             mat = qr_mod.generate_qr_matrix(s)
             self.assertEqual(len(mat), len(mat[0]))
             self.assertEqual(decode_qr_byte_payload(mat), s)
 
-        art_unicode = qr_mod.render_qr_terminal(qr_mod.generate_qr_matrix(samples[1]), ascii_only=False)
-        art_ascii = qr_mod.render_qr_terminal(qr_mod.generate_qr_matrix(samples[1]), ascii_only=True)
+        mat_url = qr_mod.generate_qr_matrix(samples[1])
+        art_unicode = qr_mod.render_qr_terminal(mat_url, ascii_only=False)
+        art_ascii = qr_mod.render_qr_terminal(mat_url, ascii_only=True)
+        art_ascii_inv = qr_mod.render_qr_terminal(mat_url, ascii_only=True, invert=True)
         self.assertIn("█", art_unicode)
         self.assertIn("##", art_ascii)
+        # Quiet zone polarity must match between Unicode and ASCII modes (both light=foreground on dark terminals)
+        self.assertTrue(art_unicode.splitlines()[0].startswith("████"))
+        self.assertTrue(art_ascii.splitlines()[0].startswith("########"))
+        self.assertTrue(art_ascii_inv.splitlines()[0].startswith("        "))
+
+        # Encoding capability check: GBK stream must trigger ASCII fallback cleanly
+        class FakeStream:
+            def __init__(self, enc: str):
+                self.encoding = enc
+
+        self.assertTrue(qr_mod.stdout_supports_unicode_blocks(FakeStream("utf-8")))
+        self.assertFalse(qr_mod.stdout_supports_unicode_blocks(FakeStream("gbk")))
 
         with self.assertRaises(ValueError):
-            qr_mod.generate_qr_matrix("z" * 300)
+            qr_mod.generate_qr_matrix("z" * 521)
+
+    def test_lan_candidate_ranking_prioritizes_real_routed_host_over_virtual_bridges(self):
+        ranked = qr_mod.rank_lan_ipv4_candidates(
+            routed_ips=["192.168.50.108"],
+            passive_ips=["192.168.10.1", "192.168.137.1", "192.168.50.108", "172.24.0.1", "198.18.0.1"],
+        )
+        self.assertEqual(ranked[0], "192.168.50.108")
+        self.assertNotIn("198.18.0.1", ranked)
+        # Real routed 10.x Wi-Fi IP must beat passive 192.168.x.1 VMware adapter
+        ranked_10 = qr_mod.rank_lan_ipv4_candidates(
+            routed_ips=["10.20.30.40"],
+            passive_ips=["192.168.10.1", "192.168.20.1", "10.20.30.40"],
+        )
+        self.assertEqual(ranked_10[0], "10.20.30.40")
 
     def test_ephemeral_server_one_time_serve_and_self_destruct(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,6 +278,7 @@ class TestLanQrShare(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(resp.read(), body)
                     self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                    self.assertEqual(resp.headers.get("Connection"), "close")
                     self.assertIn("no-store", resp.headers.get("Cache-Control", ""))
 
                 t.join(timeout=3.0)

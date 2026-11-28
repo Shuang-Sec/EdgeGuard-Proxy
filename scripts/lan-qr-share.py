@@ -39,7 +39,7 @@ PROFILE_SHORTCUTS = {
 }
 
 # ==============================================================================
-# Pure-Python ISO/IEC 18004 QR Code Encoder (Byte Mode, ECC Level L, V1-V10)
+# Pure-Python ISO/IEC 18004 QR Code Encoder (Byte Mode, ECC Level L, V1-V15)
 # ==============================================================================
 # Table: version -> (total_data_cw, ec_cw_per_block, g1_blocks, g1_data_cw, g2_blocks, g2_data_cw, rem_bits)
 _QR_V_TABLE_L: dict[int, tuple[int, int, int, int, int, int, int]] = {
@@ -53,6 +53,11 @@ _QR_V_TABLE_L: dict[int, tuple[int, int, int, int, int, int, int]] = {
     8: (194, 24, 2, 97, 0, 0, 0),
     9: (232, 30, 2, 116, 0, 0, 0),
     10: (274, 18, 2, 68, 2, 69, 0),
+    11: (324, 20, 4, 81, 0, 0, 0),
+    12: (370, 24, 2, 92, 2, 93, 0),
+    13: (428, 26, 4, 107, 0, 0, 0),
+    14: (461, 30, 3, 115, 1, 116, 3),
+    15: (523, 22, 5, 87, 1, 88, 3),
 }
 
 _QR_ALIGNMENT_CENTERS: dict[int, list[int]] = {
@@ -66,6 +71,11 @@ _QR_ALIGNMENT_CENTERS: dict[int, list[int]] = {
     8: [6, 24, 42],
     9: [6, 26, 46],
     10: [6, 28, 50],
+    11: [6, 30, 54],
+    12: [6, 32, 58],
+    13: [6, 34, 62],
+    14: [6, 26, 46, 66],
+    15: [6, 26, 48, 70],
 }
 
 
@@ -124,14 +134,14 @@ def _qr_version_bits(version: int) -> int:
 
 
 def _select_qr_version(byte_len: int) -> int:
-    for ver in range(1, 11):
+    for ver in range(1, 16):
         total_data_cw = _QR_V_TABLE_L[ver][0]
         count_bits = 8 if ver <= 9 else 16
         capacity_bits = total_data_cw * 8
         needed_bits = 4 + count_bits + byte_len * 8
         if needed_bits <= capacity_bits:
             return ver
-    raise ValueError(f"Payload too long for QR Version 1-10 ({byte_len} bytes; max 271 bytes).")
+    raise ValueError(f"Payload too long for QR Version 1-15 ({byte_len} bytes; max 520 bytes).")
 
 
 def _encode_qr_codewords(payload: bytes, version: int) -> list[int]:
@@ -323,8 +333,10 @@ def generate_qr_matrix(text: str) -> list[list[int]]:
                     val = 1 if max(abs(dr), abs(dc)) != 1 else 0
                     set_func(ar + dr, ac + dc, val)
 
-    # 4. Reserve format information areas + dark module
+    # 4. Reserve format information areas + dark module (skip timing pattern row/col 6!)
     for i in range(9):
+        if i == 6:
+            continue
         set_func(8, i, 0)
         set_func(i, 8, 0)
     for i in range(8):
@@ -358,6 +370,8 @@ def generate_qr_matrix(text: str) -> list[list[int]]:
                     bit_idx += 1
         upward = not upward
         col -= 2
+    if bit_idx != len(data_bits):
+        raise RuntimeError(f"QR bit placement mismatch for V{version}: placed={bit_idx}, expected={len(data_bits)}")
 
     # 7. Evaluate all 8 masks and apply format bits
     def apply_format(mat: list[list[int]], mask: int) -> None:
@@ -405,8 +419,10 @@ def render_qr_terminal(matrix: list[list[int]], ascii_only: bool = False, invert
     grid.extend([[0] * padded_w for _ in range(border)])
 
     if ascii_only:
-        dark_tok = "  " if invert else "##"
-        light_tok = "##" if invert else "  "
+        # Match Unicode dark-terminal polarity by default (light quiet zone = `##`, dark module = `  `).
+        # Pass `--invert` for light-background terminals.
+        dark_tok = "##" if invert else "  "
+        light_tok = "  " if invert else "##"
         return "\n".join("".join(dark_tok if cell else light_tok for cell in row) for row in grid)
 
     # Compact 2-rows-per-line rendering using Unicode half blocks.
@@ -470,20 +486,52 @@ def validate_bind_ip(ip_str: str, allow_loopback: bool = False) -> str:
     return str(ip)
 
 
+def stdout_supports_unicode_blocks(stream: object | None = None) -> bool:
+    """Return True if the output stream encoding can render Unicode half-block glyphs (`█▀▄`)."""
+    target = sys.stdout if stream is None else stream
+    enc = getattr(target, "encoding", None) or "utf-8"
+    try:
+        "█▀▄".encode(enc)
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+def rank_lan_ipv4_candidates(routed_ips: list[str], passive_ips: list[str]) -> list[str]:
+    """Rank RFC 1918 LAN IPv4 candidates so real routed host IPs beat `.1` virtual bridges."""
+    ordered: list[tuple[str, bool]] = []
+    seen: set[str] = set()
+    for ip_s in routed_ips:
+        if is_rfc1918_ipv4(ip_s) and ip_s not in seen:
+            seen.add(ip_s)
+            ordered.append((ip_s, True))
+    for ip_s in passive_ips:
+        if is_rfc1918_ipv4(ip_s) and ip_s not in seen:
+            seen.add(ip_s)
+            ordered.append((ip_s, False))
+
+    def sort_key(item: tuple[str, bool]) -> tuple[int, int, int, str]:
+        ip_s, is_routed = item
+        last_octet = int(ip_s.rsplit(".", 1)[1])
+        # Virtual host-only adapters (VMware VMnet1/8, VirtualBox, WSL, Docker) almost always end in .1
+        is_virtual_gw_like = 1 if last_octet in (1, 254) else 0
+        subnet_rank = 0 if ip_s.startswith("192.168.") else (1 if ip_s.startswith("10.") else 2)
+        return (is_virtual_gw_like, 0 if is_routed else 1, subnet_rank, ip_s)
+
+    return [ip_s for ip_s, _ in sorted(ordered, key=sort_key)]
+
+
 def detect_lan_ipv4_candidates() -> list[str]:
     """Detect local RFC 1918 LAN IPv4 addresses offline without touching TUN 198.18/15."""
-    candidates: list[str] = []
-
-    def add(ip_s: str) -> None:
-        if is_rfc1918_ipv4(ip_s) and ip_s not in candidates:
-            candidates.append(ip_s)
+    routed: list[str] = []
+    passive: list[str] = []
 
     # 1. Offline UDP route lookup toward RFC 1918 gateways (bypasses Clash/Mihomo TUN!)
     for target in ("192.168.1.1", "192.168.0.1", "10.0.0.1", "172.16.0.1"):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.connect((target, 80))
-            add(sock.getsockname()[0])
+            routed.append(sock.getsockname()[0])
         except OSError:
             pass
         finally:
@@ -492,19 +540,11 @@ def detect_lan_ipv4_candidates() -> list[str]:
     # 2. Local hostname address enumeration
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            add(str(info[4][0]))
+            passive.append(str(info[4][0]))
     except OSError:
         pass
 
-    # Prefer 192.168.x.x (typical home/office Wi-Fi), then 10.x.x.x, then 172.16-31.x.x
-    def sort_key(ip_s: str) -> tuple[int, str]:
-        if ip_s.startswith("192.168."):
-            return (0, ip_s)
-        if ip_s.startswith("10."):
-            return (1, ip_s)
-        return (2, ip_s)
-
-    return sorted(candidates, key=sort_key)
+    return rank_lan_ipv4_candidates(routed, passive)
 
 
 class EphemeralProfileServer:
@@ -572,6 +612,7 @@ class EphemeralProfileServer:
                 self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
                 self.send_header("Pragma", "no-cache")
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Connection", "close")
                 self.end_headers()
 
             def _is_valid_path(self) -> bool:
@@ -592,25 +633,44 @@ class EphemeralProfileServer:
                 if not self._is_valid_path():
                     self.send_error(404)
                     return
-                should_shutdown = False
                 with owner._lock:
                     if owner.served_count >= owner.max_downloads:
                         self.send_error(410)
                         return
                     owner.served_count += 1
-                    if owner.served_count >= owner.max_downloads:
+
+                completed = False
+                try:
+                    self._send_common_headers(200, len(owner.payload))
+                    self.wfile.write(owner.payload)
+                    self.wfile.flush()
+                    completed = True
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    # Aborted transfer must NOT consume the one-time slot or wedge the server.
+                    with owner._lock:
+                        if owner.served_count > 0:
+                            owner.served_count -= 1
+                    return
+
+                should_shutdown = False
+                with owner._lock:
+                    if completed and owner.served_count >= owner.max_downloads:
                         should_shutdown = True
 
-                self._send_common_headers(200, len(owner.payload))
-                self.wfile.write(owner.payload)
-                self.wfile.flush()
-
                 if should_shutdown:
-                    threading.Thread(target=owner.stop, daemon=True).start()
+                    # Brief drain grace so mobile clients receive a clean TCP FIN before process exit.
+                    stop_timer = threading.Timer(0.15, owner.stop)
+                    stop_timer.daemon = True
+                    stop_timer.start()
 
-        httpd = ThreadingHTTPServer((self.bind_ip, port), OneTimeHandler)
-        httpd.daemon_threads = True
-        return httpd
+        class QuietThreadingHTTPServer(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def handle_error(self, request: object, client_address: object) -> None:
+                # Suppress noisy tracebacks on client RST/BrokenPipe and never print request paths/tokens.
+                return
+
+        return QuietThreadingHTTPServer((self.bind_ip, port), OneTimeHandler)
 
     def _on_timeout(self) -> None:
         self.expired = True
@@ -690,18 +750,33 @@ def main() -> int:
             return 1
         bind_ip = candidates[0]
 
-    server = EphemeralProfileServer(
-        file_path=profile_path,
-        bind_ip=bind_ip,
-        port=args.port,
-        timeout_sec=args.timeout,
-        max_downloads=args.max_downloads,
-        allow_loopback=args.allow_loopback,
-    )
+    try:
+        server = EphemeralProfileServer(
+            file_path=profile_path,
+            bind_ip=bind_ip,
+            port=args.port,
+            timeout_sec=args.timeout,
+            max_downloads=args.max_downloads,
+            allow_loopback=args.allow_loopback,
+        )
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: Failed to start ephemeral LAN server: {exc}", file=sys.stderr)
+        return 1
 
-    qr_target = server.clash_deep_link(label) if args.clash_scheme else server.url
-    qr_matrix = generate_qr_matrix(qr_target)
-    qr_art = render_qr_terminal(qr_matrix, ascii_only=args.ascii, invert=args.invert)
+    try:
+        qr_target = server.clash_deep_link(label) if args.clash_scheme else server.url
+        qr_matrix = generate_qr_matrix(qr_target)
+    except ValueError as exc:
+        server._httpd.server_close()
+        print(f"ERROR: Unable to encode QR code: {exc}", file=sys.stderr)
+        return 1
+
+    use_ascii = args.ascii
+    ascii_auto_fallback = False
+    if not use_ascii and not stdout_supports_unicode_blocks():
+        use_ascii = True
+        ascii_auto_fallback = True
+    qr_art = render_qr_terminal(qr_matrix, ascii_only=use_ascii, invert=args.invert)
 
     print("=== EdgeGuard-Proxy Ephemeral LAN QR Share ===")
     print(f"  Profile      : {profile_path.name} ({len(server.payload)} bytes)")
@@ -710,6 +785,8 @@ def main() -> int:
         print(f"  Other NICs   : {', '.join(candidates[1:])} (pass `--bind <ip>` if your phone is on another subnet)")
     print(f"  Security     : 192-bit one-time token | max_downloads={server.max_downloads} | auto-destroy={server.timeout_sec}s")
     print(f"  QR Payload   : {'clash:// deep-link' if args.clash_scheme else 'direct HTTP YAML URL'}")
+    if ascii_auto_fallback:
+        print("  Terminal     : Auto-switched to ASCII QR because current console encoding cannot render Unicode blocks.")
     print()
     print(qr_art)
     print()

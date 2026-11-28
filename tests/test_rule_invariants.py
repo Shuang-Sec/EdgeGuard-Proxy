@@ -197,6 +197,18 @@ class TestSecurityInvariants(unittest.TestCase):
             self.assertIn("method POST", txt, f"{label} stream-one must gate on POST so plain GET gets 404")
             self.assertIn("header_up -X-Forwarded-For", txt, f"{label} must strip X-Forwarded-For before Xray")
 
+    def test_ops_scripts_restart_all_services_and_avoid_curl_double_zero_bug(self):
+        install_sh = (ROOT / "scripts/install-server.sh").read_text(encoding="utf-8")
+        # Re-running installer to switch WS <-> XHTTP or rotate secrets must restart xray-fallback & firewall
+        self.assertRegex(install_sh, r"systemctl restart[^\n]*xray-fallback")
+        self.assertRegex(install_sh, r"systemctl restart[^\n]*hysteria2-firewall")
+        self.assertRegex(install_sh, r"systemctl restart[^\n]*caddy")
+        self.assertRegex(install_sh, r"systemctl restart[^\n]*hysteria2\b")
+
+        health_sh = (ROOT / "scripts/healthcheck-server.sh").read_text(encoding="utf-8")
+        # `curl -w '%{http_code}' ... || echo 000` prints '000000' on connection failure; must never recur
+        self.assertNotIn("|| echo 000", health_sh)
+
 
 if __name__ == "__main__":
     unittest.main()

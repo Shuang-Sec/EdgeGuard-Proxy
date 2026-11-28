@@ -70,7 +70,7 @@ get_mem_mb() {
   local svc="$1"
   local raw
   raw="$(systemctl show -p MemoryCurrent --value "${svc}" 2>/dev/null || echo 0)"
-  python3 -c "v=int('${raw}') if '${raw}'.isdigit() else 0; print(round(v/1048576, 1))"
+  python3 -c "v=int('${raw}') if '${raw}'.isdigit() else 0; v=v if v < (1 << 60) else 0; print(round(v/1048576, 1))"
 }
 
 ST_CADDY="$(check_service caddy)"
@@ -104,7 +104,7 @@ PYEOF
   fi
 fi
 
-XRAY_ERRS="$(journalctl -u xray-fallback --since "${HOURS} hours ago" --no-pager 2>/dev/null | grep -c 'xray\[' || true)"
+XRAY_ERRS="$(journalctl -u xray-fallback --since "${HOURS} hours ago" --no-pager 2>/dev/null | awk '/xray\[/ && !/Xray [0-9]+\.[0-9]+/ && !/A unified platform for anti-censorship/ {c++} END {print c+0}')"
 UDP_RCVBUF_ERRS="$(nstat -az UdpRcvbufErrors 2>/dev/null | awk '/UdpRcvbufErrors/{print $2}' || echo 0)"
 [[ -z "${UDP_RCVBUF_ERRS}" ]] && UDP_RCVBUF_ERRS="0"
 NAT_HOPS="$(iptables -t nat -L PREROUTING -v -n 2>/dev/null | awk '/REDIRECT.*udp/{sum+=$1} END{print sum+0}')"
@@ -135,12 +135,14 @@ WS_PLAIN_HTTP="skipped"
 FALLBACK_TAKES="0"
 
 if [[ -n "${DOMAIN}" ]]; then
-  ROOT_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}/" || echo 000)"
+  ROOT_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}/" 2>/dev/null || true)"
+  [[ -z "${ROOT_HTTP}" ]] && ROOT_HTTP="000"
   if [[ "${ROOT_HTTP}" != "200" ]]; then
     FAILURES=$((FAILURES + 1))
   fi
   if [[ -n "${FALLBACK_PATH}" ]]; then
-    WS_PLAIN_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}${FALLBACK_PATH}" || echo 000)"
+    WS_PLAIN_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}${FALLBACK_PATH}" 2>/dev/null || true)"
+    [[ -z "${WS_PLAIN_HTTP}" ]] && WS_PLAIN_HTTP="000"
     if [[ -r /var/log/caddy/access.log ]]; then
       FALLBACK_TAKES="$(python3 - "${FALLBACK_PATH}" "${HOURS}" <<'PYEOF'
 import json, sys, time

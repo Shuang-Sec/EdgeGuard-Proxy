@@ -99,7 +99,7 @@ EdgeGuard-Proxy/
 │   ├── audit-sanitization.py                  # 开源脱敏门禁扫描器（拦截真实 IP/UUID/密钥/本地路径/个人邮箱）
 │   ├── install-git-hooks.sh                   # 一键安装本地 Git pre-commit 防泄露钩子
 │   └── windows-expand-dynamic-ports.ps1       # Windows IPv4 动态端口池扩充脚本（16,384 -> 49,152）
-├── tests/                                     # 单元测试与架构安全不变量自动化回归套件（30 项全量覆盖）
+├── tests/                                     # 单元测试与架构安全不变量自动化回归套件（35 项全量覆盖）
 └── docs/
     ├── ARCHITECTURE.md                        # 核心架构原理、8 层防泄露规则与防 DNS 循环死锁解析
     ├── DEPLOYMENT.md                          # 从零部署全流程（VPS、5 端客户端、局域网扫码导入）

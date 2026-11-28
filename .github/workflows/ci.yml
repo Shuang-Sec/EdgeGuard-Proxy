@@ -38,6 +38,7 @@ jobs:
           python3 scripts/render-configs.py --example-check --with-cn-games --output-dir .tmp-ci-games
           python3 scripts/render-configs.py --example-check --fallback-transport xhttp --xhttp-mode stream-one --output-dir .tmp-ci-xhttp
           python3 scripts/render-configs.py --example-check --fallback-transport xhttp --xhttp-mode packet-up --output-dir .tmp-ci-xhttp-pu
+          python3 scripts/render-configs.py --example-check --fallback-transport xhttp --xhttp-mode auto --output-dir .tmp-ci-xhttp-auto
 
       - name: Validate shell scripts syntax, dry-run & ShellCheck
         run: |
@@ -69,7 +70,7 @@ jobs:
           curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat -o /tmp/mihomo-dir/geosite.dat
           curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat -o /tmp/mihomo-dir/geoip.dat
 
-          for dir in .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-xhttp-pu; do
+          for dir in .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-xhttp-pu .tmp-ci-xhttp-auto; do
             /tmp/mihomo -d /tmp/mihomo-dir -t -f "${dir}/client/windows-clash-verge/profile.yaml"
             /tmp/mihomo -d /tmp/mihomo-dir -t -f "${dir}/client/macos-clash-verge/profile.yaml"
             /tmp/mihomo -d /tmp/mihomo-dir -t -f "${dir}/client/linux-clash-verge/profile.yaml"
@@ -142,6 +143,7 @@ jobs:
           XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -test -config .tmp-ci-games/server/xray/config.json
           XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -test -config .tmp-ci-xhttp/server/xray/config.json
           XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -test -config .tmp-ci-xhttp-pu/server/xray/config.json
+          XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -test -config .tmp-ci-xhttp-auto/server/xray/config.json
 
       - name: Validate rendered Caddyfile (WS & XHTTP) with official Caddy binary
         run: |
@@ -156,3 +158,4 @@ jobs:
           /tmp/caddy validate --config .tmp-ci-xhttp/server/caddy/Caddyfile --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-xhttp/server/caddy/edgeguard-site-snippet.caddy --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-xhttp-pu/server/caddy/Caddyfile --adapter caddyfile
+          /tmp/caddy validate --config .tmp-ci-xhttp-auto/server/caddy/Caddyfile --adapter caddyfile

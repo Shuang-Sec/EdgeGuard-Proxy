@@ -1,5 +1,5 @@
 [Unit]
-Description=Xray VLESS-WS TCP 443 Fallback Proxy (EdgeGuard-Proxy behind Caddy)
+Description=Xray VLESS-WS/XHTTP TCP 443 Fallback Proxy (EdgeGuard-Proxy behind Caddy)
 Documentation=https://xtls.github.io/
 After=network-online.target nss-lookup.target
 Wants=network-online.target

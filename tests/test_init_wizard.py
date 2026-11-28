@@ -55,6 +55,13 @@ class TestInitWizard(unittest.TestCase):
         self.assertLessEqual(small_vps["PC_DOWN_MBPS"], 50)
         self.assertLessEqual(small_vps["MOBILE_DOWN_MBPS"], 50)
 
+        # Low-bandwidth residential line (10/5 Mbps) must NEVER recommend caps exceeding actual ISP speed
+        low_isp = wiz_mod.compute_brutal_recommendations(10, 5, 20)
+        self.assertLessEqual(low_isp["PC_DOWN_MBPS"], 10)
+        self.assertLessEqual(low_isp["PC_UP_MBPS"], 5)
+        self.assertLessEqual(low_isp["MOBILE_DOWN_MBPS"], low_isp["PC_DOWN_MBPS"])
+        self.assertLessEqual(low_isp["MOBILE_UP_MBPS"], low_isp["PC_UP_MBPS"])
+
         with self.assertRaises(ValueError):
             wiz_mod.compute_brutal_recommendations(0, 50, 500)
 
@@ -121,6 +128,42 @@ class TestInitWizard(unittest.TestCase):
                 skip_render=True,
             )
             self.assertEqual(res, {})
+
+    def test_high_hop_start_default_clamped_and_manual_secrets_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            out_dir = Path(tmp) / "dist"
+            answers = iter(
+                [
+                    "203.0.113.55",
+                    "edge.example.com",
+                    "",
+                    "ws",
+                    "100",
+                    "20",
+                    "200",
+                    "y",
+                    "24443",
+                    "65500",  # HY2_HOP_START near upper bound
+                    "",       # Accept default HY2_HOP_END -> must clamp to 65535 without error
+                    "30",
+                    "28443",
+                    "n",      # Decline auto-generating secrets -> must stay blank & skip auto-render
+                ]
+            )
+            logs: list[str] = []
+            cfg = wiz_mod.run_wizard(
+                env_path=env_path,
+                output_dir=out_dir,
+                input_fn=lambda _: next(answers),
+                print_fn=logs.append,
+                skip_render=False,
+            )
+            self.assertEqual([line for line in logs if "[!]" in line], [])
+            self.assertEqual(cfg["HY2_HOP_START"], "65500")
+            self.assertEqual(cfg["HY2_HOP_END"], "65535")
+            self.assertEqual(cfg["HY2_PASSWORD"], "")
+            self.assertFalse(out_dir.exists())
 
 
 if __name__ == "__main__":

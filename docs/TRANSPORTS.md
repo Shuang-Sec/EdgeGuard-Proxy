@@ -56,7 +56,7 @@ python3 scripts/render-configs.py --save-secrets --fallback-transport xhttp --xh
 ```
 
 ### 2. 更新服务端 Caddy + Xray 并重新导入客户端配置
-1. 将新生成的 `dist/server/caddy/Caddyfile`（或 `edgeguard-site-snippet.caddy`）与 `dist/server/xray/config.json` 覆盖至 VPS 并验证重启：
+1. 可直接重新运行幂等安装器 `sudo bash scripts/install-server.sh --dist-dir ./dist/server`（会自动验证并重启 `xray-fallback` 与 `caddy`），或手动将新生成的 `dist/server/caddy/Caddyfile`（或 `edgeguard-site-snippet.caddy`）与 `dist/server/xray/config.json` 覆盖至 VPS 并验证重启：
    ```bash
    sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
    sudo -u xray /usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json

@@ -66,7 +66,7 @@ __IOS_EXTRA_FAKE_IP_FILTERS__
     'rule-set:private-domain,cn-domain':
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
-    '+.qq.com,+.tencent.com,+.wechat.com,+.bilibili.com,+.bilivideo.com,+.hdslb.com':
+    '+.qq.com,+.tencent.com,+.wechat.com,+.qpic.cn,+.gtimg.cn,+.qlogo.cn,+.idqqimg.com,+.myqcloud.com,+.tenpay.com,+.weixinbridge.com,+.bilibili.com,+.bilivideo.com,+.biliapi.com,+.hdslb.com':
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
   nameserver:
@@ -85,7 +85,7 @@ proxies:
     port: __HY2_PORT__
     ports: __HY2_HOP_START__-__HY2_HOP_END__
     hop-interval: __HY2_HOP_INTERVAL__
-    password: __HY2_PASSWORD__
+    password: "__HY2_PASSWORD__"
     up: __MOBILE_UP_MBPS__ Mbps
     down: __MOBILE_DOWN_MBPS__ Mbps
     sni: __PROXY_DOMAIN__
@@ -98,7 +98,7 @@ __MOBILE_FALLBACK_PROXY_BLOCK__
     type: hysteria2
     server: __VPS_IP__
     port: __HY2_PORT__
-    password: __HY2_PASSWORD__
+    password: "__HY2_PASSWORD__"
     up: __MOBILE_UP_MBPS__ Mbps
     down: __MOBILE_DOWN_MBPS__ Mbps
     sni: __PROXY_DOMAIN__

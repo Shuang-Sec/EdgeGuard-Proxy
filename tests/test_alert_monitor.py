@@ -3,6 +3,9 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -85,21 +88,30 @@ class TestAlertMonitor(unittest.TestCase):
 
     def test_payload_sanitization_strips_accidental_pii(self):
         fake_ip = ".".join(["198", "51", "101", "99"])
+        fake_ipv6 = "2001:db8::42"
+        fake_email = "ops@example.com"
         fake_hex = "ab" * 20
         fake_uuid = "11111111-2222-3333-4444-555555555555"
         rep = healthy_report(tls_cert_days_remaining=10)
         alerts = mon_mod.evaluate_alerts(rep)
         payload = mon_mod.build_sanitized_payload(
-            node_label=f"node-{fake_ip}-{fake_uuid}-{fake_hex}",
+            node_label=f"node-{fake_ip}-{fake_ipv6}-{fake_email}-{fake_uuid}-{fake_hex}",
             report=rep,
             alerts=alerts,
             event_type="alert",
+            now_utc="2026-11-28T10:00:00Z",
         )
-        serialized = json.dumps(payload) + "\n" + mon_mod.format_human_message(payload)
+        human = mon_mod.format_human_message(payload)
+        serialized = json.dumps(payload) + "\n" + human
         self.assertNotIn(fake_ip, serialized)
+        self.assertNotIn(fake_ipv6, serialized)
+        self.assertNotIn(fake_email, serialized)
         self.assertNotIn(fake_hex, serialized)
         self.assertNotIn(fake_uuid, serialized)
         self.assertIn("[redacted-ip]", serialized)
+        self.assertIn("[redacted-email]", serialized)
+        # Ensure ISO UTC timestamp HH:MM:SS is NOT mangled by IPv6 redaction
+        self.assertIn("2026-11-28T10:00:00Z", human)
 
     def test_cooldown_deduplication_and_recovery_lifecycle(self):
         a1 = mon_mod.evaluate_alerts(healthy_report(tls_cert_days_remaining=12))
@@ -163,7 +175,10 @@ class TestAlertMonitor(unittest.TestCase):
                 )
                 self.send_response(200)
                 self.end_headers()
-                self.wfile.write(b'{"ok":true}')
+                if self.path == "/feishu":
+                    self.wfile.write(b'{"code":0,"msg":"success"}')
+                else:
+                    self.wfile.write(b'{"ok":true}')
 
         srv = HTTPServer(("127.0.0.1", 0), CaptureHandler)
         port = srv.server_address[1]
@@ -206,6 +221,69 @@ class TestAlertMonitor(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_detects_feishu_and_telegram_http200_api_errors_and_zero_channel_state_safety(self):
+        class ApiErrorHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(length)
+                self.send_response(200)
+                self.end_headers()
+                if self.path == "/feishu":
+                    self.wfile.write(b'{"code":19021,"msg":"sign match fail"}')
+                else:
+                    self.wfile.write(b'{"ok":false,"error_code":400,"description":"Bad Request"}')
+
+        srv = HTTPServer(("127.0.0.1", 0), ApiErrorHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            rep = healthy_report(tls_cert_days_remaining=10)
+            alerts = mon_mod.evaluate_alerts(rep)
+            payload = mon_mod.build_sanitized_payload("tokyo-edge", rep, alerts, "alert")
+            msg = mon_mod.format_human_message(payload)
+            cfg = {
+                "ALERT_WEBHOOK_URL": f"http://127.0.0.1:{port}/webhook",
+                "ALERT_WEBHOOK_BEARER_TOKEN": "bad\r\nX-Injected: yes",
+                "ALERT_TELEGRAM_API_BASE": f"http://127.0.0.1:{port}",
+                "ALERT_TELEGRAM_BOT_TOKEN": "12345:demo-tg-token",
+                "ALERT_TELEGRAM_CHAT_ID": "-100999",
+                "ALERT_FEISHU_WEBHOOK_URL": f"http://127.0.0.1:{port}/feishu",
+            }
+            sent, errors = mon_mod.dispatch_notifications(cfg, payload, msg, allow_http=True, dry_run=False)
+            self.assertEqual(sent, [])
+            self.assertEqual(len(errors), 3)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # Zero configured channels must NOT lock out cooldown state in state.json
+        with tempfile.TemporaryDirectory() as tmp:
+            rep_p = Path(tmp) / "rep.json"
+            env_p = Path(tmp) / "alert.env"
+            st_p = Path(tmp) / "state.json"
+            rep_p.write_text(json.dumps(healthy_report(tls_cert_days_remaining=10)), encoding="utf-8")
+            env_p.write_text("NODE_LABEL=edge-1\n", encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/alert-monitor.py"),
+                    "--env-file",
+                    str(env_p),
+                    "--input-json",
+                    str(rep_p),
+                    "--state-file",
+                    str(st_p),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0)
+            self.assertFalse(st_p.exists(), "Zero-channel run must not lock out cooldown state")
 
 
 if __name__ == "__main__":

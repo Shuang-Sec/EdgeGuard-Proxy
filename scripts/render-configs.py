@@ -30,6 +30,18 @@ ROOT = Path(__file__).resolve().parent.parent
 
 VALID_FALLBACK_TRANSPORTS = ("ws", "xhttp")
 VALID_XHTTP_MODES = ("stream-one", "packet-up", "auto")
+DOMAIN_LABEL_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
+WS_PATH_RE = re.compile(r"^/[A-Za-z0-9._~/-]+$")
+
+
+def validate_fqdn(raw: str, key: str) -> str:
+    val = raw.strip().lower()
+    if not val or "://" in val or "/" in val or any(ch.isspace() for ch in val):
+        raise ValueError(f"{key} must be a bare FQDN without scheme/path/whitespace, got: {raw!r}")
+    labels = val.split(".")
+    if len(labels) < 2 or any(not DOMAIN_LABEL_RE.match(lbl) for lbl in labels) or labels[-1].isdigit():
+        raise ValueError(f"{key} is not a valid FQDN: {raw!r}")
+    return val
 
 CN_GAME_DOMAINS = [
     "+.wegame.com.cn",
@@ -76,7 +88,7 @@ def save_generated_secrets_to_env(env_path: Path, generated: dict[str, str]) -> 
     """Write newly generated secret values back into `.env` without clobbering comments."""
     if not generated or not env_path.exists():
         return
-    lines = env_path.read_text(encoding="utf-8").splitlines()
+    lines = env_path.read_text(encoding="utf-8-sig").splitlines()
     remaining = dict(generated)
     updated_lines: list[str] = []
     for line in lines:
@@ -125,10 +137,11 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
         if not cfg.get(key):
             raise ValueError(f"Missing required key `{key}` in configuration.")
 
-    # Validate IPv4
+    # Validate IPv4 & FQDNs
     ip = ipaddress.ip_address(cfg["VPS_IP"])
     if ip.version != 4:
         raise ValueError(f"VPS_IP must be an IPv4 address, got: {cfg['VPS_IP']}")
+    cfg["PROXY_DOMAIN"] = validate_fqdn(cfg["PROXY_DOMAIN"], "PROXY_DOMAIN")
 
     # Defaults
     defaults = {
@@ -150,6 +163,10 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
     for k, v in defaults.items():
         if not cfg.get(k):
             cfg[k] = v
+
+    if cfg["EXTRA_DIRECT_DOMAINS"]:
+        extras = [validate_fqdn(d, "EXTRA_DIRECT_DOMAINS") for d in cfg["EXTRA_DIRECT_DOMAINS"].split(",") if d.strip()]
+        cfg["EXTRA_DIRECT_DOMAINS"] = ",".join(extras)
 
     cfg["FALLBACK_TRANSPORT"] = cfg["FALLBACK_TRANSPORT"].strip().lower()
     if cfg["FALLBACK_TRANSPORT"] not in VALID_FALLBACK_TRANSPORTS:
@@ -187,19 +204,40 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
     if int(cfg["HY2_HOP_START"]) >= int(cfg["HY2_HOP_END"]):
         raise ValueError("HY2_HOP_START must be strictly smaller than HY2_HOP_END.")
 
-    # Auto-generate secrets if left blank
+    # Auto-generate secrets if left blank; strictly validate user-supplied secrets
     generated: dict[str, str] = {}
     if not cfg.get("HY2_PASSWORD"):
         cfg["HY2_PASSWORD"] = secrets.token_hex(32)
         generated["HY2_PASSWORD"] = cfg["HY2_PASSWORD"]
+    else:
+        pw = cfg["HY2_PASSWORD"]
+        if any(ord(ch) < 32 or ch in ('"', "\\", "\x7f") for ch in pw):
+            raise ValueError("HY2_PASSWORD must not contain control characters, quotes, or backslashes.")
+
     if not cfg.get("XRAY_UUID"):
         cfg["XRAY_UUID"] = str(uuid.uuid4())
         generated["XRAY_UUID"] = cfg["XRAY_UUID"]
+    else:
+        try:
+            cfg["XRAY_UUID"] = str(uuid.UUID(cfg["XRAY_UUID"]))
+        except ValueError as exc:
+            raise ValueError(f"XRAY_UUID must be a valid UUID, got: {cfg['XRAY_UUID']!r}") from exc
+
     if not cfg.get("WS_PATH"):
         cfg["WS_PATH"] = f"/edge-sync-{secrets.token_hex(10)}"
         generated["WS_PATH"] = cfg["WS_PATH"]
-    if not cfg["WS_PATH"].startswith("/"):
-        cfg["WS_PATH"] = "/" + cfg["WS_PATH"]
+    else:
+        raw_path = cfg["WS_PATH"].strip()
+        if not raw_path.startswith("/"):
+            raw_path = "/" + raw_path
+        raw_path = raw_path.rstrip("/")
+        if not raw_path or raw_path == "/":
+            raise ValueError("WS_PATH must be a non-root hidden path (e.g. /edge-sync-...), not '/'.")
+        if "//" in raw_path or ".." in raw_path or not WS_PATH_RE.match(raw_path):
+            raise ValueError(
+                f"WS_PATH contains invalid characters (use URL-safe path characters without spaces/quotes): {cfg['WS_PATH']!r}"
+            )
+        cfg["WS_PATH"] = raw_path
 
     if not is_example and cfg["PROXY_DOMAIN"].endswith(".example.com"):
         print(
@@ -282,7 +320,7 @@ def build_client_fallback_proxy_block(cfg: dict[str, str], indent: int = 0) -> s
             f"{pad}    path: {cfg['WS_PATH']}",
             f"{pad}    host: {cfg['PROXY_DOMAIN']}",
             f"{pad}    mode: {cfg['XHTTP_MODE']}",
-            f"{pad}    x-padding-bytes: 100-1000",
+            f'{pad}    x-padding-bytes: "100-1000"',
         ]
     return "\n".join(common + extra)
 

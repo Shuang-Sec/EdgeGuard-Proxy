@@ -220,8 +220,9 @@ systemctl daemon-reload
 systemctl enable --now caddy xray-fallback hysteria2-firewall sync-caddy-hysteria2-cert.timer
 if [[ "${WITH_MONITORING}" -eq 1 ]]; then
   systemctl enable --now edgeguard-monitor.timer
+  systemctl restart edgeguard-monitor.timer
 fi
-systemctl restart caddy
+systemctl restart hysteria2-firewall xray-fallback caddy
 
 echo "Waiting up to 20s for Caddy ACME certificate issuance..."
 for _ in $(seq 1 10); do

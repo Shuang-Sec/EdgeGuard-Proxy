@@ -3,6 +3,29 @@
 All notable changes to **EdgeGuard-Proxy** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2026-11-28
+
+### Fixed
+- **QR Code Encoder Timing Pattern & Terminal Compatibility (`scripts/lan-qr-share.py`)**:
+  - Fixed an ISO/IEC 18004 timing-pattern bug where reserving the format area clobbered modules `(6, 8)` and `(8, 6)` from `1` to `0`, which broke real external QR decoders on multiple versions (V1, V3, V5, etc.); verified V1–V15 end-to-end with strict timing-pattern checks and OpenCV `QRCodeDetector`.
+  - Extended pure-Python QR capacity from V1–V10 (271 bytes) to V1–V15 (520 bytes) to comfortably accommodate long `--file` + `--clash-scheme` deep links.
+  - Fixed `UnicodeEncodeError` crashes on Windows GBK (`cp936`) consoles via automatic ASCII fallback when stdout cannot render Unicode half-blocks, and aligned `--ascii` dark/light polarity with Unicode mode.
+  - Fixed `detect_lan_ipv4_candidates()` so routed LAN host IPs always outrank `.1` virtual host-only adapters (VMware VMnet1/8, VirtualBox, WSL, Hyper-V).
+  - Hardened `EphemeralProfileServer` with `Connection: close`, brief TCP drain grace before shutdown, quiet `handle_error` on client RST, one-time slot rollback if a mid-transfer `BrokenPipeError`/`ConnectionResetError` aborts delivery, and clean CLI error/socket cleanup.
+- **Server Upgrade & Healthcheck Reliability (`scripts/install-server.sh`, `scripts/healthcheck-server.sh`)**:
+  - Fixed `install-server.sh` to explicitly restart `xray-fallback` and `hysteria2-firewall` (not only `caddy` and `hysteria2`) so re-running the installer to migrate `ws` ↔ `xhttp` or rotate secrets activates the new Xray config immediately.
+  - Fixed `healthcheck-server.sh` so failed `curl` probes report clean `000` instead of `000000`, excluded normal Xray startup banners from `xray_errors_in_window`, and clamped systemd `UINT64_MAX` memory values to `0.0`.
+- **Alert Delivery Verification & State Safety (`scripts/alert-monitor.py`)**:
+  - Parsed HTTP-200 JSON responses for Feishu (`code`/`StatusCode != 0`) and Telegram (`ok != true`) so silent API errors (e.g. Feishu signature mismatch `code=19021`) are caught as delivery failures instead of advancing cooldown state.
+  - Stopped persisting cooldown `active=true` when zero notification channels are configured, preventing 6-hour alert suppression after first-time setup.
+  - Added IPv6 & email redaction to `sanitize_text()`, CRLF header-injection validation for Bearer tokens, and atomic `state.json` writes (`0600`).
+- **Renderer & Wizard Input Hardening (`scripts/render-configs.py`, `scripts/init-wizard.py`)**:
+  - Fixed `save_generated_secrets_to_env()` to read `.env` with `utf-8-sig` so Windows BOM-prefixed `.env` files are cleaned without duplicating keys.
+  - Added strict validation for `PROXY_DOMAIN`, `EXTRA_DIRECT_DOMAINS`, `XRAY_UUID`, `WS_PATH` (rejects `/` root override, trailing-slash normalization, rejects spaces/quotes/`..`), and `HY2_PASSWORD`, and quoted `password` across all server & client YAML templates.
+  - Fixed `init-wizard.py` default `hy2_hop_end` exceeding `65535` when `hy2_hop_start > 65435`, prevented low-bandwidth Brutal recommendations from exceeding actual ISP speeds, and honored declining auto-secret generation instead of immediately overwriting `.env`.
+- **CI & DNS Policy Parity**:
+  - Added `XHTTP_MODE=auto` validation across Mihomo, Xray-core, and Caddy in `.github/workflows/ci.yml`, and synced `nameserver-policy` domestic CDN suffixes across macOS/Linux/Android templates.
+
 ## [2.0.0] - 2026-11-28
 
 ### Added

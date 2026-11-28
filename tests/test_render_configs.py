@@ -200,6 +200,69 @@ class TestRenderConfigs(unittest.TestCase):
         with self.assertRaises(ValueError):
             render_mod.validate_and_fill(bad_xhttp_mode, is_example=True)
 
+        for bad_overrides in [
+            {"PROXY_DOMAIN": "https://proxy.example.com"},
+            {"PROXY_DOMAIN": "bad domain.example.com"},
+            {"EXTRA_DIRECT_DOMAINS": "ok.example.com, https://bad.example.com"},
+            {"XRAY_UUID": "not-a-valid-uuid"},
+            {"WS_PATH": "/"},
+            {"WS_PATH": "///"},
+            {"WS_PATH": "/edge sync"},
+            {"WS_PATH": "/edge/../admin"},
+            {"HY2_PASSWORD": 'bad"quote'},
+            {"HY2_PASSWORD": "bad\nline"},
+        ]:
+            with self.assertRaises(ValueError, msg=f"Should reject {bad_overrides}"):
+                render_mod.validate_and_fill(dict(base, **bad_overrides), is_example=True)
+
+    def test_bom_env_save_secrets_and_yaml_special_password_and_trailing_slash_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. BOM-prefixed .env with HY2_PASSWORD on line 1 must be cleaned without duplicating keys
+            env_file = Path(tmp) / ".env"
+            env_file.write_bytes(
+                b"\xef\xbb\xbfHY2_PASSWORD=\n"
+                b"VPS_IP=203.0.113.20\n"
+                b"PROXY_DOMAIN=edge.example.com\n"
+                b"XRAY_UUID=\n"
+                b"WS_PATH=\n"
+            )
+            render_mod.render_all(
+                render_mod.parse_env_file(env_file),
+                Path(tmp) / "out-bom",
+                is_example=False,
+                save_secrets_env=env_file,
+            )
+            saved_raw = env_file.read_bytes()
+            self.assertFalse(saved_raw.startswith(b"\xef\xbb\xbf"))
+            self.assertEqual(saved_raw.decode("utf-8").count("HY2_PASSWORD="), 1)
+
+            # 2. Trailing slash in WS_PATH normalized cleanly; YAML-special passwords remain strings
+            special_cfg = dict(
+                render_mod.example_values("xhttp", "stream-one"),
+                WS_PATH="/edge-sync-example/",
+                HY2_PASSWORD="true: 12345",
+            )
+            out_sp = Path(tmp) / "out-special"
+            render_mod.render_all(special_cfg, out_sp, is_example=True)
+            caddy = (out_sp / "server/caddy/Caddyfile").read_text(encoding="utf-8")
+            self.assertIn("path /edge-sync-example /edge-sync-example/*", caddy)
+            self.assertNotIn("//*", caddy)
+
+            hy2_srv = yaml.safe_load((out_sp / "server/hysteria2/server.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(hy2_srv["auth"]["password"], "true: 12345")
+            self.assertIsInstance(hy2_srv["auth"]["password"], str)
+
+            for rel in (
+                "client/windows-clash-verge/profile.yaml",
+                "client/macos-clash-verge/profile.yaml",
+                "client/linux-clash-verge/profile.yaml",
+                "client/android-flclash/flclash-android.yaml",
+                "client/ios-clash-mi/clashmi-ios.yaml",
+            ):
+                doc = yaml.safe_load((out_sp / rel).read_text(encoding="utf-8"))
+                self.assertEqual(doc["proxies"][0]["password"], "true: 12345", rel)
+                self.assertIsInstance(doc["proxies"][0]["password"], str, rel)
+
 
 if __name__ == "__main__":
     unittest.main()

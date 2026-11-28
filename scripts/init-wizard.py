@@ -76,12 +76,12 @@ def compute_brutal_recommendations(
     if isp_down_mbps <= 0 or isp_up_mbps <= 0 or vps_bw_mbps <= 0:
         raise ValueError("Bandwidth values (Mbps) must be positive integers.")
 
-    server_cap = max(20, min(vps_bw_mbps, 500))
+    server_cap = max(1, min(vps_bw_mbps, 500))
     raw_pc_down = int(round(isp_down_mbps * 0.5)) if isp_down_mbps >= 100 else int(round(isp_down_mbps * 0.8))
-    pc_down = max(20, min(raw_pc_down, 180, server_cap))
-    pc_up = max(10, min(int(round(isp_up_mbps * 0.8)), 60, server_cap))
-    mobile_down = max(15, min(int(round(pc_down * 0.8)), 120, server_cap))
-    mobile_up = max(10, min(int(round(pc_up * 0.7)), 40, server_cap))
+    pc_down = max(1, min(raw_pc_down, isp_down_mbps, 180, server_cap))
+    pc_up = max(1, min(int(round(isp_up_mbps * 0.8)), isp_up_mbps, 60, server_cap))
+    mobile_down = max(1, min(int(round(pc_down * 0.8)), pc_down, 120, server_cap))
+    mobile_up = max(1, min(int(round(pc_up * 0.7)), pc_up, 40, server_cap))
 
     return {
         "SERVER_UP_MBPS": server_cap,
@@ -295,10 +295,8 @@ def run_wizard(
     print_fn("\n[Step 4/5] Ports & Hopping Range")
     hy2_port = _prompt_int("  Hysteria 2 primary UDP port", 24443, 1024, 65535, input_fn, print_fn)
     hy2_hop_start = _prompt_int("  Hysteria 2 hop range START", 24444, 1024, 65534, input_fn, print_fn)
-    while True:
-        hy2_hop_end = _prompt_int("  Hysteria 2 hop range END", max(25443, hy2_hop_start + 100), hy2_hop_start + 1, 65535, input_fn, print_fn)
-        if hy2_hop_end > hy2_hop_start:
-            break
+    default_hop_end = min(65535, max(25443, hy2_hop_start + 100))
+    hy2_hop_end = _prompt_int("  Hysteria 2 hop range END", default_hop_end, hy2_hop_start + 1, 65535, input_fn, print_fn)
     hy2_hop_interval = _prompt_int("  Hysteria 2 hop interval (seconds)", 30, 5, 300, input_fn, print_fn)
     xray_local_port = _prompt_int("  Xray local loopback port (127.0.0.1 only)", 28443, 1024, 65535, input_fn, print_fn)
 
@@ -347,7 +345,10 @@ def run_wizard(
         os.chmod(env_path, stat.S_IRUSR | stat.S_IWUSR)
     print_fn(f"\n[OK] Wrote local configuration to: {env_path}")
 
-    if not skip_render:
+    if not skip_render and not auto_secrets:
+        print_fn("  Credentials were left blank by request. Edit `.env` with your custom secrets, then run:")
+        print_fn("    python3 scripts/render-configs.py --save-secrets")
+    elif not skip_render:
         render_now = _prompt_yes_no("  Render server & cross-platform client configs into `dist/` now?", True, input_fn, print_fn)
         if render_now:
             with_cn_games = _prompt_yes_no(
