@@ -86,4 +86,7 @@ jobs:
           curl -fsSL "${CADDY_URL}" -o /tmp/caddy.tar.gz
           tar -xzf /tmp/caddy.tar.gz -C /tmp caddy
           chmod +x /tmp/caddy
+          sudo mkdir -p /var/log/caddy /var/www/edgeguard-masq
+          sudo chmod 0777 /var/log/caddy
           /tmp/caddy validate --config .tmp-ci-games/server/caddy/Caddyfile --adapter caddyfile
+          /tmp/caddy validate --config .tmp-ci-games/server/caddy/edgeguard-site-snippet.caddy --adapter caddyfile
