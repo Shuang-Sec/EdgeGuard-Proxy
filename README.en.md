@@ -3,22 +3,23 @@
 [![CI](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/VPS-Ubuntu%20%7C%20Debian%20(arm64%20%2F%20amd64)-informational)]()
-[![Client](https://img.shields.io/badge/Clients-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-success)]()
+[![Client](https://img.shields.io/badge/Clients-Mihomo%20%2B%20Sing--box%20(5%20OS)-success)]()
+[![Upstream Watchdog](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/upstream-compat.yml/badge.svg)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/upstream-compat.yml)
 
 [中文](README.md) | [English](README.en.md)
 
-> **A battle-tested, single-VPS personal proxy architecture & cross-platform toolkit featuring dual-protocol auto-failover (`Hysteria 2` + `WS`/`XHTTP` with invariant exit IP), anti-DNS-deadlock engineering, zero-leak AI/anti-fraud routing, ephemeral LAN QR sharing, and lightweight sanitized alerting.**
+> **A battle-tested personal proxy architecture & dual-core (`Mihomo` + `Sing-box`) cross-platform engineering suite featuring dual-protocol auto-failover (`Hysteria 2` + `WS`/`XHTTP`), optional multi-node AI exit-IP pinning, Brutal auto-tuning, offline local diagnostics, and bare-metal / Docker / Ansible deployment.**
 
-**EdgeGuard-Proxy** is purpose-built for **individual self-hosted personal deployments** on a single Linux VPS (`amd64` or `arm64`, `< 35 MB` combined proxy RAM footprint). Every design decision in this repository comes from real-world troubleshooting across evening ISP UDP blackholes, high packet loss, and strict AI anti-fraud checks:
+**EdgeGuard-Proxy** is purpose-built for **individual self-hosted personal deployments** on a single VPS (or an optional primary + backup multi-region pair) with `< 35 MB` combined proxy RAM footprint:
 
-1. **ISP UDP Blackhole Resilience with Invariant Exit IP (`WS` default + optional `XHTTP`)**: Pairs **Hysteria 2** (QUIC + Brutal + 1,000-port UDP hopping) as primary transport with **Xray VLESS behind Caddy on TCP 443** as automatic fallback — defaulting to rock-solid `WebSocket` (`ws`) with an optional next-gen `XHTTP` (`h2c` HTTP/2 multiplexed) mode ([docs/TRANSPORTS.md](docs/TRANSPORTS.md)). Both transports enforce IPv4-only egress (`direct.mode: 4` / `UseIPv4`), so failover happens silently in ~12 seconds with **zero external IP change**.
-2. **Immune to Circular DNS Bootstrap Deadlocks**: Client profiles across all 5 platforms connect by pure IPv4 (`route-exclude-address`) while enforcing strict SNI TLS verification (`skip-cert-verify: false`), backed by static `hosts` and IP-literal DoH (`223.5.5.5` / `1.12.12.12`).
-3. **8-Layer Zero-Leak AI/Anti-Fraud Routing + Standalone Reusable Rulesets**: Pins AI web apps plus 77 curated anti-fraud, fingerprinting, CAPTCHA, telemetry, auth, billing, and IP-checker domains above all domestic rules, fixes `GEOIP,CN,DIRECT,no-resolve`, blocks both `AAAA` DNS and literal IPv6 packets in `0 ms`, and locks WebRTC/STUN UDP traffic. Existing Clash/Mihomo users can subscribe directly to our standalone rulesets under [`rulesets/`](rulesets/README.md).
-4. **Full 5-Platform Client Suite + Interactive Wizard + Ephemeral LAN QR Share**:
-   - Templates for **Windows / macOS / Linux (`Clash Verge Rev` / Mihomo)**, **Android (`FlClash` / CMFA `.mrs`)**, and **iPadOS/iOS (`Clash Mi` `.mrs`)**.
-   - Interactive setup wizard (`scripts/init-wizard.py`) computing safe anti-blackhole Brutal caps from real broadband/VPS speeds.
-   - Offline ephemeral LAN QR import server (`scripts/lan-qr-share.py`, pure stdlib ISO/IEC 18004 QR encoder): binds strictly to an RFC 1918 LAN IP, issues a 192-bit one-time token, and self-destructs immediately after 1 download or 60 seconds.
-5. **Lightweight Optional Server Monitoring & Sanitized Alerts**: Built on `scripts/healthcheck-server.sh --json` with a `systemd` timer + `scripts/alert-monitor.py` supporting Generic Webhook, Telegram Bot, and Feishu/Lark (with HMAC-SHA256 signing) — strictly zero-PII payloads, cooldown deduplication, alerting on TLS cert `< 15` days, degraded services, or high-frequency 24h TCP 443 fallback takeovers ([docs/MONITORING.md](docs/MONITORING.md)).
+1. **ISP UDP Blackhole Resilience + Optional Multi-Node AI Exit Matrix**: Pairs **Hysteria 2** (QUIC + Brutal + 1,000-port UDP hopping) with **Xray VLESS behind Caddy on TCP 443** (`ws` default or optional `xhttp` HTTP/2 h2c, [docs/TRANSPORTS.md](docs/TRANSPORTS.md)). When an optional backup VPS is added in `.env` ([docs/MULTI_NODE.md](docs/MULTI_NODE.md)), **`AI` stays strictly pinned to the primary VPS's invariant exit IP** (preventing cross-region IP-jump fraud flags) while `PROXY` gets 4-path cross-node failover.
+2. **Immune to Circular DNS Bootstrap Deadlocks**: Pure IPv4 endpoints + strict SNI TLS verification + static `hosts` + IP-literal DoH (`223.5.5.5` / `1.12.12.12`) across both Mihomo and Sing-box.
+3. **8-Layer Zero-Leak AI/Anti-Fraud Routing + Standalone Rulesets**: Pins AI web apps plus 77 curated anti-fraud/CAPTCHA/fingerprinting/telemetry/billing domains above all domestic rules, fixes `GEOIP,CN,DIRECT,no-resolve`, blocks both `AAAA` DNS and literal IPv6 packets in `0 ms`, and locks WebRTC/STUN UDP traffic ([rulesets/README.md](rulesets/README.md)).
+4. **Dual-Core Client Suite (`Mihomo` + `Sing-box`) + Auto-Tuner + Offline Local Dashboard + Ephemeral LAN QR**:
+   - Generates configs for **Windows / macOS / Linux / Android / iOS (Mihomo)** AND **Sing-box `>= 1.12` / `v1.14+` desktop & mobile** ([client/sing-box/README.md](client/sing-box/README.md)).
+   - Automated Brutal bandwidth & jitter calibrator (`scripts/tune-brutal.py`), offline local 127.0.0.1 Web/TUI diagnostic dashboard (`scripts/edgeguard-dash.py`, auto-discovering Clash Verge Rev Named Pipe / Unix socket / Mihomo / Sing-box Clash API), and ephemeral 1-download/60s LAN QR sharing (`scripts/lan-qr-share.py`).
+5. **Bare-Metal / Docker / Ansible IaC + Hardened Monitoring + Weekly 5-Core Upstream Watchdog CI**:
+   - Supports `scripts/install-server.sh` (`--with-monitoring`, `--upgrade-binaries`), hardened read-only **Docker Compose** ([deploy/docker/README.md](deploy/docker/README.md)), and **Ansible Playbook** ([deploy/ansible/README.md](deploy/ansible/README.md)), backed by weekly live 5-core compatibility checks (`Mihomo`, `Sing-box`, `Xray-core`, `Caddy`, `Hysteria 2`).
 
 ---
 

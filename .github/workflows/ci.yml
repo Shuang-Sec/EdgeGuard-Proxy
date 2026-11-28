@@ -32,13 +32,21 @@ jobs:
       - name: Run unit & architectural security-invariant test suite
         run: python3 -m unittest discover -s tests -v
 
-      - name: Render example server & cross-platform client configs (WS + XHTTP)
+      - name: Render example server & cross-platform client configs (WS + XHTTP + Multi-Node + Sing-box + Docker)
         run: |
           python3 scripts/render-configs.py --example-check --output-dir .tmp-ci-std
           python3 scripts/render-configs.py --example-check --with-cn-games --output-dir .tmp-ci-games
           python3 scripts/render-configs.py --example-check --fallback-transport xhttp --xhttp-mode stream-one --output-dir .tmp-ci-xhttp
           python3 scripts/render-configs.py --example-check --fallback-transport xhttp --xhttp-mode packet-up --output-dir .tmp-ci-xhttp-pu
           python3 scripts/render-configs.py --example-check --fallback-transport xhttp --xhttp-mode auto --output-dir .tmp-ci-xhttp-auto
+          python3 scripts/render-configs.py --example-multi-node --with-cn-games --output-dir .tmp-ci-multi-ws
+          python3 scripts/render-configs.py --example-multi-node --fallback-transport xhttp --xhttp-mode stream-one --output-dir .tmp-ci-multi-xhttp
+
+      - name: Validate Docker Compose & Ansible IaC templates
+        run: |
+          docker compose -f .tmp-ci-games/server/docker/docker-compose.yml config -q
+          docker compose -f .tmp-ci-multi-ws/server-backup/docker/docker-compose.yml config -q
+          python3 -c "import yaml; doc=yaml.safe_load(open('deploy/ansible/playbook.yml', encoding='utf-8')); assert isinstance(doc, list) and doc[0]['hosts']=='edgeguard_nodes'"
 
       - name: Validate shell scripts syntax, dry-run & ShellCheck
         run: |
@@ -72,7 +80,7 @@ jobs:
           curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat -o /tmp/mihomo-dir/geosite.dat
           curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat -o /tmp/mihomo-dir/geoip.dat
 
-          for dir in .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-xhttp-pu .tmp-ci-xhttp-auto; do
+          for dir in .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-xhttp-pu .tmp-ci-xhttp-auto .tmp-ci-multi-ws .tmp-ci-multi-xhttp; do
             /tmp/mihomo -d /tmp/mihomo-dir -t -f "${dir}/client/windows-clash-verge/profile.yaml"
             /tmp/mihomo -d /tmp/mihomo-dir -t -f "${dir}/client/macos-clash-verge/profile.yaml"
             /tmp/mihomo -d /tmp/mihomo-dir -t -f "${dir}/client/linux-clash-verge/profile.yaml"
@@ -130,6 +138,21 @@ jobs:
             - MATCH,PROXY
           EOF
           /tmp/mihomo -d /tmp/mihomo-dir -t -f /tmp/rulesets-ci-check.yaml
+
+      - name: Validate rendered Sing-box configs with official Sing-box core
+        run: |
+          SB_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/SagerNet/sing-box/releases/latest)"
+          SB_TAG="${SB_URL##*/releases/tag/}"
+          SB_VER="${SB_TAG#v}"
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/${SB_TAG}/sing-box-${SB_VER}-linux-amd64.tar.gz" -o /tmp/sb.tar.gz
+          tar -xzf /tmp/sb.tar.gz -C /tmp
+          cp "$(find /tmp/sing-box-* -name sing-box -type f | head -n 1)" /tmp/sing-box
+          chmod +x /tmp/sing-box
+          /tmp/sing-box version | head -n 2
+          for dir in .tmp-ci-std .tmp-ci-games .tmp-ci-xhttp .tmp-ci-multi-ws .tmp-ci-multi-xhttp; do
+            /tmp/sing-box check -c "${dir}/client/sing-box/desktop-tun.json"
+            /tmp/sing-box check -c "${dir}/client/sing-box/mobile-tun.json"
+          done
 
       - name: Validate rendered Xray WS & XHTTP configs with official Xray-core (SHA-256 verified)
         env:
@@ -271,3 +294,67 @@ jobs:
             exit 1
           fi
           echo "CI Live SSRF Private-IP Block: PASS"
+
+          # 4) Live Sing-box -> Caddy TLS -> Xray WS data-plane relay test
+          kill $(cat "${TDIR}/xray.pid" "${TDIR}/caddy.pid" "${TDIR}/mihomo.pid") 2>/dev/null || true
+          rm -f "${TDIR}/xray.pid" "${TDIR}/caddy.pid" "${TDIR}/mihomo.pid"
+          sleep 0.5
+          cp .tmp-ci-std/server/xray/config.json "${TDIR}/xray-ws.json"
+          cat > "${TDIR}/Caddyfile.ws" <<EOF
+          {
+          	admin off
+          	auto_https off
+          	log {
+          		level WARN
+          	}
+          }
+          https://proxy.example.com:29443 {
+          	bind 127.0.0.1
+          	tls ${TDIR}/cert.crt ${TDIR}/cert.key
+          	@vless_ws {
+          		path /edge-sync-example-path
+          		header Upgrade websocket
+          	}
+          	handle @vless_ws {
+          		reverse_proxy 127.0.0.1:28443 {
+          			flush_interval -1
+          			header_up -X-Forwarded-For
+          		}
+          	}
+          	handle {
+          		root * ${TDIR}/www
+          		file_server
+          	}
+          }
+          EOF
+          cat > "${TDIR}/singbox-ws.json" <<'EOF'
+          {
+            "log": {"level": "warn"},
+            "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 17901}],
+            "outbounds": [{
+              "type": "vless",
+              "tag": "Fallback-VLESS-TCP443",
+              "server": "127.0.0.1",
+              "server_port": 29443,
+              "uuid": "11111111-2222-3333-4444-555555555555",
+              "tls": {"enabled": true, "server_name": "proxy.example.com", "insecure": true, "alpn": ["http/1.1"], "utls": {"enabled": true, "fingerprint": "chrome"}},
+              "transport": {"type": "ws", "path": "/edge-sync-example-path", "headers": {"Host": "proxy.example.com"}}
+            }],
+            "route": {"final": "Fallback-VLESS-TCP443"}
+          }
+          EOF
+          XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -config "${TDIR}/xray-ws.json" > "${TDIR}/xray-ws.log" 2>&1 &
+          echo $! > "${TDIR}/xray.pid"
+          /tmp/caddy run --config "${TDIR}/Caddyfile.ws" --adapter caddyfile > "${TDIR}/caddy-ws.log" 2>&1 &
+          echo $! > "${TDIR}/caddy.pid"
+          /tmp/sing-box run -c "${TDIR}/singbox-ws.json" > "${TDIR}/sb.log" 2>&1 &
+          echo $! > "${TDIR}/mihomo.pid"
+          for _ in $(seq 1 30); do
+            if ss -tln | grep -q ':17901 ' && ss -tln | grep -q ':29443 ' && ss -tln | grep -q ':28443 '; then
+              break
+            fi
+            sleep 0.2
+          done
+          SB_CODE="$(curl -fsS --max-time 15 --proxy http://127.0.0.1:17901 -o /dev/null -w '%{http_code}' https://www.gstatic.com/generate_204)"
+          echo "CI Live Sing-box WS Relay: https://www.gstatic.com/generate_204 -> HTTP ${SB_CODE}"
+          test "${SB_CODE}" = "204"

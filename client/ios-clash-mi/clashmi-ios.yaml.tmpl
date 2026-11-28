@@ -98,6 +98,7 @@ proxies:
     udp: true
 
 __MOBILE_FALLBACK_PROXY_BLOCK__
+__MOBILE_BACKUP_PROXIES_BLOCK__
 
   - name: Backup-Hy2-FixedPort
     type: hysteria2
@@ -120,14 +121,17 @@ proxy-groups:
     interval: 15
     timeout: 3000
     lazy: false
+__MOBILE_BACKUP_PROXY_GROUPS_BLOCK__
 
   - name: PROXY
     type: select
     proxies:
+__MOBILE_PROXY_GROUP_BACKUP_TOP__
       - Auto-Failover
       - Primary-Hy2-PortHop
       - Fallback-VLESS-TCP443
       - Backup-Hy2-FixedPort
+__MOBILE_PROXY_GROUP_BACKUP_TAIL__
       - DIRECT
 
   - name: AI
@@ -137,6 +141,7 @@ proxy-groups:
       - Primary-Hy2-PortHop
       - Fallback-VLESS-TCP443
       - Backup-Hy2-FixedPort
+__MOBILE_AI_GROUP_BACKUP_MANUAL__
 
 rule-providers:
   private-domain:
@@ -198,6 +203,7 @@ rules:
   - DOMAIN,__PROXY_DOMAIN__,DIRECT
 __IOS_EXTRA_DIRECT_RULES__
   - IP-CIDR,__VPS_IP__/32,DIRECT,no-resolve
+__MOBILE_BACKUP_DIRECT_IP_RULE__
   - RULE-SET,private-domain,DIRECT
   - RULE-SET,private-ip,DIRECT,no-resolve
 

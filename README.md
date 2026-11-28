@@ -3,19 +3,20 @@
 [![CI](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/VPS-Ubuntu%20%7C%20Debian%20(arm64%20%2F%20amd64)-informational)]()
-[![Client](https://img.shields.io/badge/Clients-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-success)]()
+[![Client](https://img.shields.io/badge/Clients-Mihomo%20%2B%20Sing--box%20(5%20OS)-success)]()
+[![Upstream Watchdog](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/upstream-compat.yml/badge.svg)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/upstream-compat.yml)
 
 [中文](README.md) | [English](README.en.md)
 
-> **一套面向个人自建、经过真实弱网与晚高峰全链路压测验证的高韧性双协议代理方案与全平台可复现工程套件。**
+> **一套面向个人自建、经过真实弱网与晚高峰全链路压测验证的高韧性双协议代理方案与全平台双内核（Mihomo + Sing-box）可复现工程套件。**
 
-**EdgeGuard-Proxy** 不是多用户机场面板，而是专为**个人单台 VPS** 打造的极简、低占用、防断流、零泄露生产级代理架构。重点解决个人自建代理在日常重度使用 AI 工具、科研开发、跨端办公与国内娱乐时的五大核心工程难题：
+**EdgeGuard-Proxy** 不是多用户机场面板，而是专为**个人单台或主/备双台 VPS** 打造的极简、低占用、防断流、零泄露生产级代理架构。重点解决个人自建代理在日常重度使用 AI 工具、科研开发、跨端办公与国内娱乐时的核心工程难题：
 
-1. **深夜运营商 UDP 黑洞导致断网** → 单机部署 **Hysteria 2（主通道）+ Caddy/Xray VLESS TCP 443（自动兜底，支持默认 `WebSocket` 与可选下一代 `XHTTP` HTTP/2 h2c）**，12 秒内自动无感切流，且**双通道严格锁定同一个 IPv4 出口**，切换前后外部站点零 IP 漂移。
-2. **断流后引发全局 DNS 循环死锁（连国内网都打不开）** → 全平台客户端采用**纯 IP 建连 + 严格 SNI 证书校验 + 静态 Hosts + 纯 IP DoH**，彻底根除 `Rule` 与 `Global` 模式下的 DNS 自举死锁。
-3. **规则模式下担心向 AI / 风控网站泄露原始 IP 或 DNS** → 设计 **8 层纵深零泄露分流架构**，将 AI 主站及 77 个第三方风控/指纹/验证码/支付/遥测域显式置顶，补齐 `GEOIP,CN,DIRECT,no-resolve`，在双栈 Wi-Fi 下连字面量 IPv6 也能 `0 ms` 拦截；同时拆出**独立可复用规则集 [`rulesets/`](rulesets/README.md)**，现有 Clash/Mihomo 用户无需换架构即可直接订阅。
-4. **全平台开箱即用 + 零泄露局域网扫码导入** → 原生提供 **Windows / macOS / Linux（Clash Verge Rev・Mihomo）**、**Android（FlClash / CMFA 轻量 `.mrs`）** 与 **iPadOS・iOS（Clash Mi 轻量 `.mrs`）** 五端模板，配套**交互式初始化向导（自动测算防黑洞 Brutal 带宽上限）**与**离线局域网阅后即焚二维码分发器**（仅绑私有 LAN IP、192-bit 一次性令牌、单次下载或 60 秒后立刻自毁）。
-5. **个人节点无人值守可观测性** → 提供可选的**轻量级 `systemd` 监控与脱敏告警扩展**（支持通用 Webhook / Telegram / 飞书签名机器人），在证书 `< 15` 天、服务异常或 24h 高频 TCP 443 兜底接管时自动发出零隐私泄露告警。
+1. **深夜运营商 UDP 黑洞导致断网 + 可选多节点 AI 固定出口矩阵** → 单机部署 **Hysteria 2（主通道）+ Caddy/Xray VLESS TCP 443（自动兜底，支持默认 `WebSocket` 与可选下一代 `XHTTP` HTTP/2 h2c）**，12 秒内自动无感切流且双通道严格锁定同一 IPv4 出口；可选在 `.env` 配置第二台备用 VPS，**`AI` 仍默认锁定主 VPS 唯一出口 IP（绝不跨国乱跳触发风控）**，`PROXY` 自动获得 4 路径跨节点容灾（详见 [docs/MULTI_NODE.md](docs/MULTI_NODE.md)）。
+2. **断流后引发全局 DNS 循环死锁（连国内网都打不开）** → 全平台双内核客户端采用**纯 IP 建连 + 严格 SNI 证书校验 + 静态 Hosts + 纯 IP DoH**，彻底根除 `Rule` 与 `Global` 模式下的 DNS 自举死锁。
+3. **规则模式下担心向 AI / 风控网站泄露原始 IP 或 DNS** → 设计 **8 层纵深零泄露分流架构**，将 AI 主站及 77 个第三方风控/指纹/验证码/支付/遥测域显式置顶，补齐 `GEOIP,CN,DIRECT,no-resolve`，在双栈 Wi-Fi 下连字面量 IPv6 也能 `0 ms` 拦截；同时拆出**独立可复用规则集 [`rulesets/`](rulesets/README.md)**。
+4. **双主流内核全平台 + Brutal 自动调参 + 离线诊断看板 + 局域网扫码** → 原生同时生成 **Mihomo 5 端（Win / macOS / Linux / Android / iOS）** 与 **Sing-box（`>= 1.12` 桌面/移动，详见 [client/sing-box/README.md](client/sing-box/README.md)）** 配置，配套交互式向导、**Brutal 带宽与晚高峰抖动自校准工具（`scripts/tune-brutal.py`）**、**纯离线本地诊断 Web 看板 / TUI（`scripts/edgeguard-dash.py`，自动直连 Clash Verge Rev / Mihomo / Sing-box）**与**离线局域网阅后即焚二维码分发器**。
+5. **多元部署（裸机 / Docker / Ansible）+ 脱敏监控 + 每周上游 5 内核兼容守望** → 支持 `systemd` 裸机幂等安装、加固只读 **Docker Compose**（[deploy/docker/README.md](deploy/docker/README.md)）与多机 **Ansible Playbook**（[deploy/ansible/README.md](deploy/ansible/README.md)），配套 9 项强沙箱 `systemd` 监控脱敏告警与每周自动拉取最新上游 5 大内核（Mihomo / Sing-box / Xray-core / Caddy / Hysteria 2）的实时数据面 CI。
 
 ---
 
@@ -78,33 +79,41 @@ flowchart LR
 
 ```text
 EdgeGuard-Proxy/
-├── .env.example                               # 本地配置参数模板（含 WS/XHTTP 切换，全 RFC 占位符）
-├── server/                                    # 服务端脱敏模板（Caddy / Hy2 / Xray WS+XHTTP / 防火墙 / 证书同步 / 监控定时器 / sysctl）
+├── .env.example                               # 本地配置参数模板（支持 WS/XHTTP + 可选多节点，全 RFC 占位符）
+├── server/                                    # 服务端脱敏模板（Caddy / Hy2 / Xray WS+XHTTP / 防火墙 / 证书同步 / 强沙箱监控 / sysctl）
+├── deploy/
+│   ├── docker/                                # 加固只读 Docker Compose 模板与零冲突部署指南
+│   └── ansible/                               # 单机/多机幂等 Ansible Playbook 与示例清单
 ├── client/
 │   ├── windows-clash-verge/                   # Windows Clash Verge Rev (Mihomo) + 可选国产游戏/ACE/UU 远程扩展
 │   ├── macos-clash-verge/                     # macOS Clash Verge Rev (Mihomo)（无后缀进程 + Apple CN/iCloud CN 直连）
 │   ├── linux-clash-verge/                     # Linux 桌面 Clash Verge Rev / Mihomo 模板
 │   ├── android-flclash/                       # Android FlClash / CMFA 轻量 .mrs 二进制规则集 + 应用包名直连模板
-│   └── ios-clash-mi/                          # iPadOS/iOS Clash Mi 轻量 .mrs 二进制规则集模板（50MB 内存优化）
+│   ├── ios-clash-mi/                          # iPadOS/iOS Clash Mi 轻量 .mrs 二进制规则集模板（50MB 内存优化）
+│   └── sing-box/                              # Sing-box (>= 1.12 / v1.14+) 全平台桌面 + 移动零警告生成器与说明
 ├── rulesets/                                  # 独立可复用 AI / 风控反欺诈 / WebRTC 防泄露 / 国内游戏 rule-providers
 ├── scripts/
 │   ├── init-wizard.py                         # 交互式 .env 配置向导（自动推荐防黑洞 Brutal 上限 + 一键渲染）
-│   ├── render-configs.py                      # 模板渲染器（支持 --save-secrets / --with-cn-games / --fallback-transport ws|xhttp）
-│   ├── lan-qr-share.py                        # 离线局域网阅后即焚二维码分发器（仅绑 RFC 1918 IP、单次/60s 自毁）
-│   ├── install-server.sh                      # Ubuntu/Debian (amd64/arm64) 服务端幂等部署脚本（支持 --with-monitoring）
+│   ├── render-configs.py                      # 全栈渲染器（Mihomo 5 端 + Sing-box 2 端 + 多节点主/备服务端 + Docker Compose）
+│   ├── tune-brutal.py                         # 自动化 Brutal 带宽与晚高峰抖动自校准工具（联动 VPS UDP 缓冲丢包）
+│   ├── edgeguard-dash.py                      # 纯离线本地诊断 Web 看板 & TUI（127.0.0.1 独占，直连 Clash Verge/Mihomo/Sing-box）
+│   ├── multi-node-check.py                    # 多节点机群并发只读巡检聚合器（支持 --local-script 零预装巡检）
+│   ├── lan-qr-share.py                        # 离线局域网阅后即焚二维码分发器（支持 Clash / Sing-box，单次/60s 自毁）
+│   ├── install-server.sh                      # Ubuntu/Debian (amd64/arm64) 幂等部署脚本（--with-monitoring / --upgrade-binaries）
 │   ├── uninstall-server.sh                    # 服务端一键幂等卸载与安全回滚脚本（保留 Caddy 不影响他站）
-│   ├── healthcheck-server.sh                  # 服务端只读巡检工具（支持 WS/XHTTP 与 --json 输出）
-│   ├── alert-monitor.py                       # 轻量监控告警脚本（脱敏载荷 + 冷却去重 + Webhook / Telegram / 飞书签名）
+│   ├── healthcheck-server.sh                  # 服务端只读巡检工具（支持 WS/XHTTP 模式识别与 --json 输出）
+│   ├── alert-monitor.py                       # 轻量监控告警脚本（--test-alert 自检 + 脱敏载荷 + Webhook / Telegram / 飞书签名）
 │   ├── verify-client.py                       # 客户端一键全维度零泄露验收脚本（含 --check-csp 实时 CSP 审计）
 │   ├── chaos-udp-failover.py                  # 自清理 UDP 黑洞混沌演练脚本（验证自动切 TCP 443 与自动回切）
 │   ├── audit-sanitization.py                  # 开源脱敏门禁扫描器（拦截真实 IP/UUID/密钥/本地路径/个人邮箱）
 │   ├── install-git-hooks.sh                   # 一键安装本地 Git pre-commit 防泄露钩子
 │   └── windows-expand-dynamic-ports.ps1       # Windows IPv4 动态端口池扩充脚本（16,384 -> 49,152）
-├── tests/                                     # 单元测试与架构安全不变量自动化回归套件（38 项全量覆盖）
+├── tests/                                     # 单元测试与架构安全不变量自动化回归套件（45 项全量覆盖）
 └── docs/
     ├── ARCHITECTURE.md                        # 核心架构原理、8 层防泄露规则与防 DNS 循环死锁解析
     ├── DEPLOYMENT.md                          # 从零部署全流程（VPS、5 端客户端、局域网扫码导入）
     ├── TRANSPORTS.md                          # 兜底协议对比与切换指南：WebSocket (WS) vs Xray XHTTP
+    ├── MULTI_NODE.md                          # 多节点 / 多地区 AI 固定出口矩阵与跨机容灾指南
     ├── MONITORING.md                          # 轻量级服务端监控与 Webhook / Telegram / 飞书脱敏告警指南
     ├── BENCHMARKS.md                          # 脱敏实测基准与验收证据汇总
     ├── POSTMORTEMS.md                         # 6 大真实故障排错复盘（踩坑血泪总结）
@@ -154,8 +163,17 @@ sudo bash scripts/install-server.sh --dist-dir ./dist/server --with-monitoring
   ```bash
   python3 scripts/lan-qr-share.py --profile ios       # 或 --profile android
   ```
-- **运行自动化零泄露验收**：
+- **运行自动化零泄露验收 / 本地诊断看板 / Brutal 带宽自校准**：
   ```bash
+  # 1) 启动纯离线本地诊断看板（默认 127.0.0.1:18088，自动直连 Clash Verge / Mihomo / Sing-box）
+  python3 scripts/edgeguard-dash.py --open
+  # 或终端只读 TUI 快照 + 即时零泄露体检：
+  python3 scripts/edgeguard-dash.py --tui --run-audit
+
+  # 2) Brutal 带宽与晚高峰抖动自校准（可选 --apply 写回 .env）：
+  python3 scripts/tune-brutal.py --isp-down 300 --isp-up 50 --vps-bw 500 --probe-host <YOUR_VPS_IP>
+
+  # 3) 全维度命令行零泄露验收（含实时 CSP 审计）：
   python3 scripts/verify-client.py --expected-vps-ip <YOUR_VPS_IP> --proxy-domain <YOUR_DOMAIN> --dns-rounds 20 --check-csp
   ```
 

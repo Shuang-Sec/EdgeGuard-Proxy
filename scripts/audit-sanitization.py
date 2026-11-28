@@ -99,10 +99,15 @@ def scan_text(label: str, text: str, findings: list[str], allow_git_hashes: bool
             if not any(ph in low for ph in ("<user>", "your-user", "username", "example")):
                 findings.append(f"{label}:{lineno}: Local user home path `{m}`")
 
-        # 6. Email addresses (only allow GitHub noreply and example.com/org)
+        # 6. Email addresses (only allow GitHub noreply, example.com/org, and sing-box `.srs` rule-set filenames like `geosite-apple@cn.srs`)
         for m in EMAIL_RE.findall(line):
             low = m.lower()
-            if not (low.endswith("@users.noreply.github.com") or low.endswith("@example.com") or low.endswith("@example.org")):
+            if not (
+                low.endswith("@users.noreply.github.com")
+                or low.endswith("@example.com")
+                or low.endswith("@example.org")
+                or low.endswith(".srs")
+            ):
                 findings.append(f"{label}:{lineno}: Non-placeholder email `{m}`")
 
 

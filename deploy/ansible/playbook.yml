@@ -1,0 +1,97 @@
+---
+# EdgeGuard-Proxy Idempotent Ansible Deployment Playbook (Single-Node & Multi-Node)
+# Usage:
+#   ansible-playbook -i deploy/ansible/inventory.example.ini deploy/ansible/playbook.yml
+# Optional extra vars:
+#   -e edgeguard_with_monitoring=true
+#   -e edgeguard_upgrade_binaries=true
+
+- name: Deploy & Verify EdgeGuard-Proxy Server Fleet
+  hosts: edgeguard_nodes
+  become: true
+  gather_facts: true
+
+  vars:
+    edgeguard_repo_root: "{{ playbook_dir }}/../.."
+    edgeguard_dist_dir: "{{ edgeguard_repo_root }}/dist/server"
+    edgeguard_staging_dir: "/tmp/edgeguard-ansible-staging"
+    edgeguard_with_monitoring: true
+    edgeguard_upgrade_binaries: false
+    edgeguard_skip_caddy_install: false
+
+  tasks:
+    - name: Verify supported OS family (Debian / Ubuntu)
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Debian"
+        fail_msg: "EdgeGuard-Proxy automated installer targets Ubuntu/Debian hosts."
+
+    - name: Verify local rendered dist directory exists on controller
+      delegate_to: localhost
+      become: false
+      ansible.builtin.stat:
+        path: "{{ edgeguard_dist_dir }}/caddy/Caddyfile"
+      register: local_dist_check
+
+    - name: Fail clearly if dist/ has not been rendered yet
+      ansible.builtin.assert:
+        that:
+          - local_dist_check.stat.exists
+        fail_msg: "Missing {{ edgeguard_dist_dir }}/caddy/Caddyfile. Run `python3 scripts/render-configs.py --save-secrets` first."
+
+    - name: Ensure clean staging directory on target VPS
+      ansible.builtin.file:
+        path: "{{ edgeguard_staging_dir }}"
+        state: directory
+        mode: "0700"
+        owner: root
+        group: root
+
+    - name: Upload rendered server bundle to staging directory
+      ansible.builtin.copy:
+        src: "{{ edgeguard_dist_dir }}/"
+        dest: "{{ edgeguard_staging_dir }}/server/"
+        owner: root
+        group: root
+        mode: preserve
+
+    - name: Upload idempotent installer script
+      ansible.builtin.copy:
+        src: "{{ edgeguard_repo_root }}/scripts/install-server.sh"
+        dest: "{{ edgeguard_staging_dir }}/install-server.sh"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Build installer CLI flags
+      ansible.builtin.set_fact:
+        edgeguard_install_flags: >-
+          --dist-dir {{ edgeguard_staging_dir }}/server
+          {{ '--with-monitoring' if edgeguard_with_monitoring | bool else '' }}
+          {{ '--upgrade-binaries' if edgeguard_upgrade_binaries | bool else '' }}
+          {{ '--skip-caddy-install' if edgeguard_skip_caddy_install | bool else '' }}
+
+    - name: Run EdgeGuard-Proxy idempotent installer
+      ansible.builtin.command:
+        cmd: "bash {{ edgeguard_staging_dir }}/install-server.sh {{ edgeguard_install_flags }}"
+      register: install_result
+      changed_when: true
+
+    - name: Clean up temporary staging directory (remove transient credentials from /tmp)
+      ansible.builtin.file:
+        path: "{{ edgeguard_staging_dir }}"
+        state: absent
+
+    - name: Run post-deploy read-only healthcheck (--json)
+      ansible.builtin.command:
+        cmd: "bash /usr/local/sbin/edgeguard-healthcheck.sh --json"
+      register: hc_raw
+      changed_when: false
+      when: edgeguard_with_monitoring | bool
+
+    - name: Assert deployed node is HEALTHY
+      ansible.builtin.assert:
+        that:
+          - (hc_raw.stdout | from_json).healthy == true
+        fail_msg: "Post-deploy healthcheck reported DEGRADED on {{ inventory_hostname }}."
+      when: edgeguard_with_monitoring | bool

@@ -1,0 +1,113 @@
+# EdgeGuard-Proxy Hardened Docker Compose Stack (Rendered by scripts/render-configs.py)
+# Security posture:
+#   - `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, strict memory ceilings
+#   - `network_mode: host` for zero-NAT UDP throughput & compatibility with host iptables port-hopping
+#   - Shared read-only cert volume synced atomically from Caddy ACME storage to Hysteria 2
+#
+# Prerequisites on host (once):
+#   1. Apply sysctl tuning: `sudo cp ../sysctl/*.conf /etc/sysctl.d/ && sudo sysctl --system`
+#   2. Optional UDP port-hopping (`__HY2_HOP_START__-__HY2_HOP_END__ -> __HY2_PORT__`):
+#      run `sudo bash ../firewall/hysteria2-firewall` (or install `hysteria2-firewall.service`)
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: edgeguard-caddy
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../caddy/www:/var/www/edgeguard-masq:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - caddy_logs:/var/log/caddy
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+
+  xray-fallback:
+    image: ghcr.io/xtls/xray-core:latest
+    container_name: edgeguard-xray
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 96m
+    command: ["run", "-config", "/etc/xray/config.json"]
+    volumes:
+      - ../xray/config.json:/etc/xray/config.json:ro
+    tmpfs:
+      - /tmp:noexec,nosuid,size=8m
+
+  cert-sync:
+    image: alpine:3.21
+    container_name: edgeguard-cert-sync
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 32m
+    volumes:
+      - caddy_data:/caddy-data:ro
+      - hy2_certs:/etc/hysteria2/certs
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        SRC="/caddy-data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/__PROXY_DOMAIN__"
+        DST="/etc/hysteria2/certs"
+        while true; do
+          if [ -f "$$SRC/__PROXY_DOMAIN__.crt" ] && [ -f "$$SRC/__PROXY_DOMAIN__.key" ]; then
+            if ! cmp -s "$$SRC/__PROXY_DOMAIN__.crt" "$$DST/__PROXY_DOMAIN__.crt" 2>/dev/null || \
+               ! cmp -s "$$SRC/__PROXY_DOMAIN__.key" "$$DST/__PROXY_DOMAIN__.key" 2>/dev/null; then
+              cp "$$SRC/__PROXY_DOMAIN__.crt" "$$DST/__PROXY_DOMAIN__.crt.tmp"
+              cp "$$SRC/__PROXY_DOMAIN__.key" "$$DST/__PROXY_DOMAIN__.key.tmp"
+              chmod 0644 "$$DST/__PROXY_DOMAIN__.crt.tmp"
+              chmod 0600 "$$DST/__PROXY_DOMAIN__.key.tmp"
+              mv "$$DST/__PROXY_DOMAIN__.crt.tmp" "$$DST/__PROXY_DOMAIN__.crt"
+              mv "$$DST/__PROXY_DOMAIN__.key.tmp" "$$DST/__PROXY_DOMAIN__.key"
+              echo "[cert-sync] Synced fresh TLS certificate for __PROXY_DOMAIN__"
+            fi
+          fi
+          sleep 30
+          [ -f "$$DST/__PROXY_DOMAIN__.crt" ] && sleep 43170
+        done
+
+  hysteria2:
+    image: tobyxdd/hysteria:latest
+    container_name: edgeguard-hysteria2
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    depends_on:
+      - caddy
+      - cert-sync
+    command: ["server", "-c", "/etc/hysteria2/server.yaml"]
+    volumes:
+      - ../hysteria2/server.yaml:/etc/hysteria2/server.yaml:ro
+      - hy2_certs:/etc/hysteria2/certs:ro
+    tmpfs:
+      - /tmp:noexec,nosuid,size=8m
+
+volumes:
+  caddy_data:
+  caddy_config:
+  caddy_logs:
+  hy2_certs:

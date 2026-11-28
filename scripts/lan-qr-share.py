@@ -36,6 +36,8 @@ PROFILE_SHORTCUTS = {
     "windows": Path("dist/client/windows-clash-verge/profile.yaml"),
     "macos": Path("dist/client/macos-clash-verge/profile.yaml"),
     "linux": Path("dist/client/linux-clash-verge/profile.yaml"),
+    "singbox-mobile": Path("dist/client/sing-box/mobile-tun.json"),
+    "singbox-desktop": Path("dist/client/sing-box/desktop-tun.json"),
 }
 
 # ==============================================================================
@@ -606,7 +608,8 @@ class EphemeralProfileServer:
 
             def _send_common_headers(self, code: int, length: int) -> None:
                 self.send_response(code)
-                self.send_header("Content-Type", "text/yaml; charset=utf-8")
+                ctype = "application/json; charset=utf-8" if owner.filename.lower().endswith(".json") else "text/yaml; charset=utf-8"
+                self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(length))
                 self.send_header("Content-Disposition", f'attachment; filename="{owner.filename}"')
                 self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")

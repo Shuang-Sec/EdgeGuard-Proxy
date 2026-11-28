@@ -27,6 +27,7 @@ proxies:
   udp: true
 
 __FALLBACK_PROXY_BLOCK__
+__BACKUP_PROXIES_BLOCK__
 
 proxy-groups:
 - name: Auto-Failover
@@ -38,12 +39,15 @@ proxy-groups:
   interval: 15
   timeout: 3000
   lazy: false
+__BACKUP_PROXY_GROUPS_BLOCK__
 - name: PROXY
   type: select
   proxies:
+__PROXY_GROUP_BACKUP_TOP__
   - Auto-Failover
   - Primary-Hysteria2
   - Fallback-VLESS-TCP443
+__PROXY_GROUP_BACKUP_TAIL__
   - DIRECT
 - name: AI
   type: select
@@ -51,12 +55,14 @@ proxy-groups:
   - Auto-Failover
   - Primary-Hysteria2
   - Fallback-VLESS-TCP443
+__AI_GROUP_BACKUP_MANUAL__
 
 rules:
 # 1. Own VPS & Private LAN Direct (prevents routing loops and deadlock)
 - DOMAIN,__PROXY_DOMAIN__,DIRECT
 __EXTRA_DIRECT_RULES__
 - IP-CIDR,__VPS_IP__/32,DIRECT,no-resolve
+__BACKUP_DIRECT_IP_RULE__
 - GEOSITE,private,DIRECT
 - GEOIP,private,DIRECT,no-resolve
 
