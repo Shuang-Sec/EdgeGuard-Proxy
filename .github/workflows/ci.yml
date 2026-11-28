@@ -61,8 +61,10 @@ jobs:
           bash scripts/uninstall-server.sh --dry-run
 
       - name: Validate rendered cross-platform client configs & standalone rulesets with official Mihomo core
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          MIHOMO_URL="$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].startswith('mihomo-linux-amd64-v') and a['name'].endswith('.gz')]; print(urls[0])")"
+          MIHOMO_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].startswith('mihomo-linux-amd64-v') and a['name'].endswith('.gz')]; print(urls[0])")"
           curl -fsSL "${MIHOMO_URL}" -o /tmp/mihomo.gz
           gunzip -f /tmp/mihomo.gz
           chmod +x /tmp/mihomo
@@ -130,8 +132,10 @@ jobs:
           /tmp/mihomo -d /tmp/mihomo-dir -t -f /tmp/rulesets-ci-check.yaml
 
       - name: Validate rendered Xray WS & XHTTP configs with official Xray-core (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          XRAY_VER="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")"
+          XRAY_VER="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" https://api.github.com/repos/XTLS/Xray-core/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")"
           XRAY_BASE="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VER}"
           curl -fsSL "${XRAY_BASE}/Xray-linux-64.zip" -o /tmp/xray.zip
           curl -fsSL "${XRAY_BASE}/Xray-linux-64.zip.dgst" -o /tmp/xray.zip.dgst
@@ -146,8 +150,10 @@ jobs:
           XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -test -config .tmp-ci-xhttp-auto/server/xray/config.json
 
       - name: Validate rendered Caddyfile (WS & XHTTP) with official Caddy binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          CADDY_URL="$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].endswith('_linux_amd64.tar.gz')]; print(urls[0])")"
+          CADDY_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" https://api.github.com/repos/caddyserver/caddy/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].endswith('_linux_amd64.tar.gz')]; print(urls[0])")"
           curl -fsSL "${CADDY_URL}" -o /tmp/caddy.tar.gz
           tar -xzf /tmp/caddy.tar.gz -C /tmp caddy
           chmod +x /tmp/caddy

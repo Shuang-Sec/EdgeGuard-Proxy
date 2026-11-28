@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Added strict validation for `PROXY_DOMAIN`, `EXTRA_DIRECT_DOMAINS`, `XRAY_UUID`, `WS_PATH` (rejects `/` root override, trailing-slash normalization, rejects spaces/quotes/`..`), and `HY2_PASSWORD`, and quoted `password` across all server & client YAML templates.
   - Fixed `init-wizard.py` default `hy2_hop_end` exceeding `65535` when `hy2_hop_start > 65435`, prevented low-bandwidth Brutal recommendations from exceeding actual ISP speeds, and honored declining auto-secret generation instead of immediately overwriting `.env`.
 - **CI & DNS Policy Parity**:
-  - Added `XHTTP_MODE=auto` validation across Mihomo, Xray-core, and Caddy in `.github/workflows/ci.yml`, and synced `nameserver-policy` domestic CDN suffixes across macOS/Linux/Android templates.
+  - Added `XHTTP_MODE=auto` validation across Mihomo, Xray-core, and Caddy in `.github/workflows/ci.yml`, authenticated GitHub API release lookups with `GITHUB_TOKEN` to prevent shared-runner HTTP 403 rate limits, and synced `nameserver-policy` domestic CDN suffixes across macOS/Linux/Android templates.
 
 ## [2.0.0] - 2026-11-28
 
