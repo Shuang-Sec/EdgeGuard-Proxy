@@ -25,24 +25,15 @@
 	}
 }
 
-# Primary masquerade host + hidden WebSocket upgrade reverse proxy to local Xray
+# Primary masquerade host + hidden fallback reverse proxy to local Xray (__FALLBACK_TRANSPORT__)
 # - Ordinary HTTPS GET to `/` serves the static masquerade site (HTTP 200).
-# - Active probers hitting `__WS_PATH__` without WebSocket Upgrade headers receive HTTP 404.
+# - Active probers hitting `__WS_PATH__` without valid transport headers/method receive HTTP 404.
 # - TLS certificate is automatically renewed by Caddy and synced to Hysteria 2 daily.
 __PROXY_DOMAIN__ {
 	import sec_headers
 	import access_log
 
-	@vless_ws {
-		path __WS_PATH__
-		header Upgrade websocket
-	}
-	handle @vless_ws {
-		reverse_proxy 127.0.0.1:__XRAY_LOCAL_PORT__ {
-			flush_interval -1
-			header_up -X-Forwarded-For
-		}
-	}
+__CADDY_FALLBACK_BLOCK__
 
 	handle {
 		root * /var/www/edgeguard-masq

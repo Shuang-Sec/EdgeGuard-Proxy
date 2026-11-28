@@ -26,23 +26,7 @@ proxies:
   skip-cert-verify: false
   udp: true
 
-- name: Fallback-VLESS-TCP443
-  type: vless
-  server: __VPS_IP__
-  port: 443
-  uuid: __XRAY_UUID__
-  tls: true
-  servername: __PROXY_DOMAIN__
-  skip-cert-verify: false
-  client-fingerprint: chrome
-  alpn:
-  - http/1.1
-  udp: true
-  network: ws
-  ws-opts:
-    path: __WS_PATH__
-    headers:
-      Host: __PROXY_DOMAIN__
+__FALLBACK_PROXY_BLOCK__
 
 proxy-groups:
 - name: Auto-Failover

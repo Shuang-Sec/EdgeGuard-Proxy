@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # EdgeGuard-Proxy Server Operational Healthcheck (Read-Only, Zero Secret Output)
 # Checks systemd units, RAM usage, TLS cert expiry, sysctl UDP/BBR, iptables port-hop counters,
-# Xray fallback errors, and masquerade root/anti-probe HTTP behavior.
+# Xray fallback (WS or XHTTP) errors, and masquerade root/anti-probe HTTP behavior.
 set -euo pipefail
 
 DOMAIN=""
@@ -109,6 +109,27 @@ UDP_RCVBUF_ERRS="$(nstat -az UdpRcvbufErrors 2>/dev/null | awk '/UdpRcvbufErrors
 [[ -z "${UDP_RCVBUF_ERRS}" ]] && UDP_RCVBUF_ERRS="0"
 NAT_HOPS="$(iptables -t nat -L PREROUTING -v -n 2>/dev/null | awk '/REDIRECT.*udp/{sum+=$1} END{print sum+0}')"
 
+FALLBACK_TRANSPORT="unknown"
+FALLBACK_PATH=""
+if [[ -r /usr/local/etc/xray/config.json ]]; then
+  XRAY_META="$(python3 - <<'PYEOF' 2>/dev/null || true
+import json
+cfg = json.load(open('/usr/local/etc/xray/config.json', encoding='utf-8'))
+ss = cfg['inbounds'][0].get('streamSettings', {})
+net = ss.get('network', 'unknown')
+path = ''
+if net == 'ws':
+    path = ss.get('wsSettings', {}).get('path', '')
+elif net == 'xhttp':
+    path = ss.get('xhttpSettings', {}).get('path', '')
+print(f"{net}\t{path}")
+PYEOF
+)"
+  if [[ -n "${XRAY_META}" ]]; then
+    IFS=$'\t' read -r FALLBACK_TRANSPORT FALLBACK_PATH <<< "${XRAY_META}"
+  fi
+fi
+
 ROOT_HTTP="skipped"
 WS_PLAIN_HTTP="skipped"
 FALLBACK_TAKES="0"
@@ -118,19 +139,17 @@ if [[ -n "${DOMAIN}" ]]; then
   if [[ "${ROOT_HTTP}" != "200" ]]; then
     FAILURES=$((FAILURES + 1))
   fi
-  if [[ -r /usr/local/etc/xray/config.json ]]; then
-    WS_PATH="$(python3 -c "import json; print(json.load(open('/usr/local/etc/xray/config.json'))['inbounds'][0]['streamSettings']['wsSettings']['path'])" 2>/dev/null || true)"
-    if [[ -n "${WS_PATH}" ]]; then
-      WS_PLAIN_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}${WS_PATH}" || echo 000)"
-      if [[ -r /var/log/caddy/access.log ]]; then
-        FALLBACK_TAKES="$(python3 - "${WS_PATH}" "${HOURS}" <<'PYEOF'
+  if [[ -n "${FALLBACK_PATH}" ]]; then
+    WS_PLAIN_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}${FALLBACK_PATH}" || echo 000)"
+    if [[ -r /var/log/caddy/access.log ]]; then
+      FALLBACK_TAKES="$(python3 - "${FALLBACK_PATH}" "${HOURS}" <<'PYEOF'
 import json, sys, time
-ws_path, hours = sys.argv[1], int(sys.argv[2])
+fb_path, hours = sys.argv[1], int(sys.argv[2])
 cutoff = time.time() - hours * 3600
 hits = 0
 with open("/var/log/caddy/access.log", "r", encoding="utf-8", errors="ignore") as f:
     for line in f:
-        if ws_path not in line:
+        if fb_path not in line:
             continue
         try:
             d = json.loads(line)
@@ -143,7 +162,6 @@ with open("/var/log/caddy/access.log", "r", encoding="utf-8", errors="ignore") a
 print(hits)
 PYEOF
 )"
-      fi
     fi
   fi
 fi
@@ -152,7 +170,7 @@ if [[ "${JSON_MODE}" -eq 1 ]]; then
   python3 - "${ST_CADDY}" "${ST_HY2}" "${ST_XRAY}" "${ST_FW}" "${ST_TIMER}" \
     "${MEM_CADDY}" "${MEM_HY2}" "${MEM_XRAY}" "${RMEM_MAX}" "${WMEM_MAX}" "${TCP_CC}" \
     "${CERT_DAYS}" "${XRAY_ERRS}" "${UDP_RCVBUF_ERRS}" "${NAT_HOPS}" \
-    "${ROOT_HTTP}" "${WS_PLAIN_HTTP}" "${FALLBACK_TAKES}" "${FAILURES}" <<'PYEOF'
+    "${ROOT_HTTP}" "${WS_PLAIN_HTTP}" "${FALLBACK_TAKES}" "${FAILURES}" "${FALLBACK_TRANSPORT}" <<'PYEOF'
 import json, sys
 a = sys.argv[1:]
 print(json.dumps({
@@ -164,6 +182,7 @@ print(json.dumps({
         "sync-caddy-hysteria2-cert.timer": {"status": a[4]},
     },
     "sysctl": {"rmem_max": int(a[8]), "wmem_max": int(a[9]), "tcp_congestion_control": a[10]},
+    "fallback_transport": a[19],
     "tls_cert_days_remaining": int(a[11]),
     "xray_errors_in_window": int(a[12]),
     "kernel_udp_rcvbuf_errors": int(a[13]),
@@ -178,14 +197,14 @@ else
   echo "=== EdgeGuard-Proxy Server Healthcheck ==="
   printf "  %-32s : %-8s (RAM=%s MB)\n" "caddy" "${ST_CADDY}" "${MEM_CADDY}"
   printf "  %-32s : %-8s (RAM=%s MB)\n" "hysteria2" "${ST_HY2}" "${MEM_HY2}"
-  printf "  %-32s : %-8s (RAM=%s MB)\n" "xray-fallback" "${ST_XRAY}" "${MEM_XRAY}"
+  printf "  %-32s : %-8s (RAM=%s MB, transport=%s)\n" "xray-fallback" "${ST_XRAY}" "${MEM_XRAY}" "${FALLBACK_TRANSPORT}"
   printf "  %-32s : %-8s\n" "hysteria2-firewall" "${ST_FW}"
   printf "  %-32s : %-8s\n" "sync-caddy-hysteria2-cert.timer" "${ST_TIMER}"
   echo "  Sysctl           : rmem_max=${RMEM_MAX}, wmem_max=${WMEM_MAX}, tcp_cc=${TCP_CC}"
   echo "  TLS Cert Expiry  : ${CERT_DAYS} day(s) remaining"
   echo "  UDP RcvbufErrors : ${UDP_RCVBUF_ERRS} | NAT Port-Hop Packets: ${NAT_HOPS}"
   echo "  Last ${HOURS}h Fallback: xray_errors=${XRAY_ERRS}, real_failover_sessions=${FALLBACK_TAKES}"
-  echo "  Masquerade Probe : GET / -> HTTP ${ROOT_HTTP} | plain GET ws-path -> HTTP ${WS_PLAIN_HTTP}"
+  echo "  Masquerade Probe : GET / -> HTTP ${ROOT_HTTP} | plain GET fallback-path -> HTTP ${WS_PLAIN_HTTP}"
   if [[ "${FAILURES}" -eq 0 ]]; then
     echo "OVERALL STATUS: HEALTHY"
   else

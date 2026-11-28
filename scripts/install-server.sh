@@ -2,15 +2,17 @@
 # EdgeGuard-Proxy Idempotent Server Installer (Ubuntu / Debian, amd64 & arm64)
 # Deploys:
 #   - Sysctl UDP 16MB buffer & TCP BBR tuning
-#   - Caddy (TCP 80/443 ACME TLS + static masquerade + WS reverse proxy)
+#   - Caddy (TCP 80/443 ACME TLS + static masquerade + WS/XHTTP reverse proxy)
 #   - Hysteria 2 (primary QUIC/Brutal + 1000-port UDP hopping + private ACL)
-#   - Xray-core VLESS-WS (loopback TCP 443 fallback + SHA-256 verification + UseIPv4)
+#   - Xray-core VLESS-WS / VLESS-XHTTP (loopback TCP 443 fallback + SHA-256 verification + UseIPv4)
 #   - Daily systemd timer syncing Caddy TLS certs to Hysteria 2
+#   - Optional lightweight health monitoring & Webhook/Telegram/Feishu alert timer (--with-monitoring)
 set -euo pipefail
 
 DIST_DIR="./dist/server"
 DRY_RUN=0
 SKIP_CADDY_INSTALL=0
+WITH_MONITORING=0
 
 usage() {
   cat <<'EOF'
@@ -20,6 +22,7 @@ Options:
   --dist-dir <path>      Path to rendered server directory (default: ./dist/server)
   --dry-run              Validate dist files and print planned actions without modifying the host
   --skip-caddy-install   Assume Caddy is already installed
+  --with-monitoring      Also install optional edgeguard-monitor.timer (Webhook/Telegram/Feishu alerts)
   -h, --help             Show this help message
 EOF
 }
@@ -36,6 +39,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-caddy-install)
       SKIP_CADDY_INSTALL=1
+      shift
+      ;;
+    --with-monitoring)
+      WITH_MONITORING=1
       shift
       ;;
     -h|--help)
@@ -68,6 +75,16 @@ REQUIRED_FILES=(
   "sysctl/99-tcp-bbr.conf"
 )
 
+if [[ "${WITH_MONITORING}" -eq 1 ]]; then
+  REQUIRED_FILES+=(
+    "monitoring/alert.env.example"
+    "monitoring/edgeguard-monitor.service"
+    "monitoring/edgeguard-monitor.timer"
+    "monitoring/healthcheck-server.sh"
+    "monitoring/alert-monitor.py"
+  )
+fi
+
 for rel in "${REQUIRED_FILES[@]}"; do
   if [[ ! -f "${DIST_DIR}/${rel}" ]]; then
     echo "ERROR: Missing rendered file: ${DIST_DIR}/${rel}" >&2
@@ -94,7 +111,7 @@ esac
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "[DRY-RUN] Verified all ${#REQUIRED_FILES[@]} rendered files under ${DIST_DIR}."
-  echo "[DRY-RUN] Detected architecture: ${ARCH} (Hysteria2=${HY2_ARCH}, Xray=${XRAY_ASSET})."
+  echo "[DRY-RUN] Detected architecture: ${ARCH} (Hysteria2=${HY2_ARCH}, Xray=${XRAY_ASSET}, monitoring=${WITH_MONITORING})."
   echo "[DRY-RUN] No host changes were made."
   exit 0
 fi
@@ -183,9 +200,27 @@ install -m 0644 "${DIST_DIR}/xray/xray-fallback.service" /etc/systemd/system/xra
 install -m 0644 "${DIST_DIR}/cert-sync/sync-caddy-hysteria2-cert.service" /etc/systemd/system/sync-caddy-hysteria2-cert.service
 install -m 0644 "${DIST_DIR}/cert-sync/sync-caddy-hysteria2-cert.timer" /etc/systemd/system/sync-caddy-hysteria2-cert.timer
 
+if [[ "${WITH_MONITORING}" -eq 1 ]]; then
+  echo "  Installing optional lightweight monitoring & alert timer..."
+  install -d -m 0750 /etc/edgeguard-monitor
+  install -m 0755 "${DIST_DIR}/monitoring/healthcheck-server.sh" /usr/local/sbin/edgeguard-healthcheck.sh
+  install -m 0755 "${DIST_DIR}/monitoring/alert-monitor.py" /usr/local/sbin/edgeguard-alert-monitor.py
+  install -m 0644 "${DIST_DIR}/monitoring/edgeguard-monitor.service" /etc/systemd/system/edgeguard-monitor.service
+  install -m 0644 "${DIST_DIR}/monitoring/edgeguard-monitor.timer" /etc/systemd/system/edgeguard-monitor.timer
+  if [[ ! -f /etc/edgeguard-monitor/alert.env ]]; then
+    install -m 0600 "${DIST_DIR}/monitoring/alert.env.example" /etc/edgeguard-monitor/alert.env
+    echo "  Created /etc/edgeguard-monitor/alert.env (chmod 0600). Edit it to add Webhook/Telegram/Feishu tokens."
+  else
+    echo "  Preserved existing /etc/edgeguard-monitor/alert.env."
+  fi
+fi
+
 echo "[7/8] Starting services and syncing ACME TLS certificate..."
 systemctl daemon-reload
 systemctl enable --now caddy xray-fallback hysteria2-firewall sync-caddy-hysteria2-cert.timer
+if [[ "${WITH_MONITORING}" -eq 1 ]]; then
+  systemctl enable --now edgeguard-monitor.timer
+fi
 systemctl restart caddy
 
 echo "Waiting up to 20s for Caddy ACME certificate issuance..."
@@ -200,7 +235,11 @@ systemctl enable --now hysteria2
 systemctl restart hysteria2
 
 echo "[8/8] Post-install service status:"
-for svc in caddy xray-fallback hysteria2-firewall hysteria2 sync-caddy-hysteria2-cert.timer; do
+SERVICES_TO_CHECK=(caddy xray-fallback hysteria2-firewall hysteria2 sync-caddy-hysteria2-cert.timer)
+if [[ "${WITH_MONITORING}" -eq 1 ]]; then
+  SERVICES_TO_CHECK+=(edgeguard-monitor.timer)
+fi
+for svc in "${SERVICES_TO_CHECK[@]}"; do
   printf "  %-34s : %s\n" "${svc}" "$(systemctl is-active "${svc}")"
 done
 echo "Done. Ensure your cloud VCN/security group allows TCP 80/443 and your configured Hysteria 2 UDP port range."

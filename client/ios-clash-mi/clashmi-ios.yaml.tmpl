@@ -97,23 +97,7 @@ proxies:
     skip-cert-verify: false
     udp: true
 
-  - name: Fallback-VLESS-TCP443
-    type: vless
-    server: __VPS_IP__
-    port: 443
-    uuid: __XRAY_UUID__
-    tls: true
-    servername: __PROXY_DOMAIN__
-    skip-cert-verify: false
-    client-fingerprint: chrome
-    alpn:
-      - http/1.1
-    udp: true
-    network: ws
-    ws-opts:
-      path: __WS_PATH__
-      headers:
-        Host: __PROXY_DOMAIN__
+__MOBILE_FALLBACK_PROXY_BLOCK__
 
   - name: Backup-Hy2-FixedPort
     type: hysteria2
@@ -290,6 +274,11 @@ __IOS_EXTRA_DIRECT_RULES__
   - DOMAIN-SUFFIX,ipleak.net,AI
   - DOMAIN-SUFFIX,browserleaks.com,AI
   - DOMAIN-SUFFIX,ping0.cc,AI
+  - DOMAIN-SUFFIX,ip.sb,AI
+  - DOMAIN-SUFFIX,ifconfig.me,AI
+  - DOMAIN-SUFFIX,ident.me,AI
+  - DOMAIN-SUFFIX,icanhazip.com,AI
+  - DOMAIN-SUFFIX,whoer.net,AI
 
   # 3. Apple CN / iCloud CN / Bilibili / WeChat & QQ Direct
   - DOMAIN-SUFFIX,icloud.com.cn,DIRECT

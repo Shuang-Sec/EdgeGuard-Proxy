@@ -1,0 +1,50 @@
+# EdgeGuard-Proxy — Optional Domestic Games / ACE Anti-Cheat / UU Remote Direct Ruleset
+# Format: Mihomo `behavior: classical`, `format: yaml` (Windows desktop process & domain rules)
+# Recommended placement: BELOW AI/Anti-Fraud rules and ABOVE `edgeguard-webrtc-lock`.
+# Recommended policy binding: `RULE-SET,edgeguard-cn-games,DIRECT`
+payload:
+  # Delta Force (CN)
+  - PROCESS-NAME,DeltaForceClient-Win64-Shipping.exe
+  - PROCESS-NAME,DeltaForceClient.exe
+  - PROCESS-NAME,UnrealCEFSubProcess.exe
+  - PROCESS-NAME,MSDKWebLauncher.exe
+  - PROCESS-NAME,MSDKWebViewRender.exe
+  - PROCESS-NAME,TinyDL.exe
+  - PROCESS-NAME,MetaperfCapturer.exe
+  # League of Legends (CN)
+  - PROCESS-NAME,LeagueClient.exe
+  - PROCESS-NAME,LeagueClientUx.exe
+  - PROCESS-NAME,LeagueClientUxRender.exe
+  - PROCESS-NAME,League of Legends.exe
+  # WeGame & Tencent ACE Anti-Cheat
+  - PROCESS-NAME,wegame.exe
+  - PROCESS-NAME,wegame_env.exe
+  - PROCESS-NAME,tgp_daemon.exe
+  - PROCESS-NAME,tenio_dl.exe
+  - PROCESS-NAME,rail.exe
+  - PROCESS-NAME,SGuard64.exe
+  - PROCESS-NAME,SGuardSvc64.exe
+  - PROCESS-NAME,SGuardUpdate64.exe
+  - PROCESS-NAME,ACE-Service64.exe
+  - PROCESS-NAME,ACE-Tray.exe
+  - PROCESS-NAME,ACE-Helper.exe
+  - PROCESS-NAME,ACE-Setup64.exe
+  # NetEase UU Remote & Huya Live
+  - PROCESS-NAME,GameViewer.exe
+  - PROCESS-NAME,GameViewerServer.exe
+  - PROCESS-NAME,GameViewerService.exe
+  - PROCESS-NAME,GameViewerHealthd.exe
+  - PROCESS-NAME,HuyaClient.exe
+  - PROCESS-NAME,HuyaExternal.exe
+  - PROCESS-NAME,HuyaSvc.exe
+  # Core Game / Anti-Cheat / Tencent Cloud Domains
+  - DOMAIN-SUFFIX,wegame.com.cn
+  - DOMAIN-SUFFIX,anticheatexpert.com
+  - DOMAIN-SUFFIX,tencent-cloud.com
+  - DOMAIN-SUFFIX,tencent-cloud.net
+  - DOMAIN-SUFFIX,qcloud.com
+  - DOMAIN-SUFFIX,myqcloud.com
+  - DOMAIN-SUFFIX,gcloudsdk.com
+  - DOMAIN-SUFFIX,iegcom.com
+  - DOMAIN-SUFFIX,tfogc.com
+  - DOMAIN-SUFFIX,uu.163.com

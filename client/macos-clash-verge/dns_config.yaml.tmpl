@@ -1,0 +1,73 @@
+# EdgeGuard-Proxy — macOS Clash Verge Rev DNS Template
+# Anti-Deadlock (use-hosts + IP-literal DoH) + Anti-DNS-Leak + Apple CN & Domestic Real-IP Compatible
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: blacklist
+  prefer-h3: false
+  respect-rules: true
+  use-hosts: true
+  use-system-hosts: false
+  fake-ip-filter:
+  - 'geosite:private'
+  - 'geosite:apple-cn'
+  - '__PROXY_DOMAIN__'
+__EXTRA_FAKE_IP_FILTERS__
+  - 'geosite:cn'
+  - '*.lan'
+  - '*.local'
+  - '*.arpa'
+  - 'time.*.com'
+  - 'time.*.apple.com'
+  - 'ntp.*.com'
+  - '+.push.apple.com'
+  - '+.icloud.com.cn'
+  - '+.icloud-content.com.cn'
+  - '+.apple.cn'
+  - '+.mzstatic.com'
+  - '+.qq.com'
+  - '+.weixin.qq.com'
+  - '+.wechat.com'
+  - '+.tencent.com'
+  - '+.qpic.cn'
+  - '+.gtimg.cn'
+  - '+.qlogo.cn'
+  - '+.idqqimg.com'
+  - '+.myqcloud.com'
+  - '+.tenpay.com'
+  - '+.weixinbridge.com'
+  - '+.bilibili.com'
+  - '+.bilivideo.com'
+  - '+.biliapi.com'
+  - '+.hdslb.com'
+  - 'localhost.ptlogin2.qq.com'
+  default-nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+  proxy-server-nameserver:
+  - https://223.5.5.5/dns-query
+  - https://1.12.12.12/dns-query
+  direct-nameserver:
+  - https://223.5.5.5/dns-query
+  - https://1.12.12.12/dns-query
+  direct-nameserver-follow-policy: false
+  nameserver-policy:
+    '__POLICY_OWN_DOMAINS__':
+    - https://223.5.5.5/dns-query
+    - https://1.12.12.12/dns-query
+    'geosite:cn,private,apple-cn':
+    - https://223.5.5.5/dns-query
+    - https://1.12.12.12/dns-query
+    '+.icloud.com.cn,+.icloud-content.com.cn,+.apple.cn,+.mzstatic.com,+.qq.com,+.tencent.com,+.wechat.com,+.qpic.cn,+.gtimg.cn,+.qlogo.cn,+.idqqimg.com,+.myqcloud.com,+.tenpay.com,+.bilibili.com,+.bilivideo.com,+.hdslb.com':
+    - https://223.5.5.5/dns-query
+    - https://1.12.12.12/dns-query
+  nameserver:
+  - https://1.1.1.1/dns-query
+  - https://dns.google/dns-query
+  fallback: []
+hosts:
+  '__PROXY_DOMAIN__': __VPS_IP__
+__EXTRA_HOSTS__

@@ -1,0 +1,14 @@
+# EdgeGuard-Proxy — WebRTC / STUN / TURN Anti-Leak Ruleset (Mihomo `behavior: classical`, `format: yaml`)
+# Prevents browsers from leaking local public IPv4 via UDP STUN/TURN reflection.
+# Recommended placement: BELOW domestic voice/game/WeChat direct rules, ABOVE general proxy/CN rules.
+# Recommended policy binding: `RULE-SET,edgeguard-webrtc-lock,PROXY`
+payload:
+  - DOMAIN-KEYWORD,stun
+  - DST-PORT,3478
+  - DST-PORT,5349
+  - DST-PORT,19302
+  - DST-PORT,19305
+  - DST-PORT,19306
+  - DST-PORT,19307
+  - DST-PORT,19308
+  - DST-PORT,19309

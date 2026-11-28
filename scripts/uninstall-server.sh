@@ -9,9 +9,9 @@ usage() {
   cat <<'EOF'
 Usage: sudo bash scripts/uninstall-server.sh [OPTIONS]
 
-Safely removes EdgeGuard-Proxy systemd units, firewall NAT rules, sysctl files,
-and Hysteria 2 / Xray configurations. Leaves Caddy installed and preserves any
-Caddyfile backups so unrelated web services on the same host stay intact.
+Safely removes EdgeGuard-Proxy systemd units (including optional monitoring timer),
+firewall NAT rules, sysctl files, and Hysteria 2 / Xray configurations. Leaves Caddy
+installed and preserves any Caddyfile backups so unrelated web services stay intact.
 
 Options:
   --dry-run          Print planned removal steps without modifying the host
@@ -56,7 +56,7 @@ if [[ "${DRY_RUN}" -eq 0 && "${EUID}" -ne 0 ]]; then
 fi
 
 echo "[1/5] Stopping and disabling EdgeGuard-Proxy systemd services..."
-for unit in sync-caddy-hysteria2-cert.timer sync-caddy-hysteria2-cert.service hysteria2.service xray-fallback.service hysteria2-firewall.service; do
+for unit in edgeguard-monitor.timer edgeguard-monitor.service sync-caddy-hysteria2-cert.timer sync-caddy-hysteria2-cert.service hysteria2.service xray-fallback.service hysteria2-firewall.service; do
   run_cmd systemctl disable --now "${unit}" 2>/dev/null || true
 done
 
@@ -67,11 +67,15 @@ fi
 
 echo "[3/5] Removing systemd unit files, helper scripts, and sysctl tuning..."
 FILES_TO_REMOVE=(
+  /etc/systemd/system/edgeguard-monitor.timer
+  /etc/systemd/system/edgeguard-monitor.service
   /etc/systemd/system/sync-caddy-hysteria2-cert.timer
   /etc/systemd/system/sync-caddy-hysteria2-cert.service
   /etc/systemd/system/hysteria2.service
   /etc/systemd/system/xray-fallback.service
   /etc/systemd/system/hysteria2-firewall.service
+  /usr/local/sbin/edgeguard-healthcheck.sh
+  /usr/local/sbin/edgeguard-alert-monitor.py
   /usr/local/sbin/hysteria2-firewall
   /usr/local/sbin/hysteria2-firewall-remove
   /usr/local/sbin/sync-caddy-hysteria2-cert.sh
@@ -86,8 +90,8 @@ done
 run_cmd systemctl daemon-reload
 run_cmd sysctl --system >/dev/null || true
 
-echo "[4/5] Removing Hysteria 2 and Xray config directories..."
-run_cmd rm -rf /etc/hysteria2 /usr/local/etc/xray
+echo "[4/5] Removing Hysteria 2, Xray, and monitoring config directories..."
+run_cmd rm -rf /etc/hysteria2 /usr/local/etc/xray /etc/edgeguard-monitor /var/lib/edgeguard-monitor
 
 if [[ "${PURGE_BINARIES}" -eq 1 ]]; then
   echo "[5/5] Purging /usr/local/bin/hysteria, /usr/local/bin/xray, and /usr/local/share/xray..."

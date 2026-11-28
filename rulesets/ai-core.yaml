@@ -1,0 +1,26 @@
+# EdgeGuard-Proxy — Standalone AI Core Ruleset (Mihomo `behavior: domain`, `format: yaml`)
+# Recommended policy binding: `RULE-SET,edgeguard-ai-core,AI` (ensure `AI` group has NO `DIRECT` option)
+# Place ABOVE all domestic domain/process rules and ABOVE `GEOSITE,cn` / `GEOIP,CN,DIRECT,no-resolve`.
+payload:
+  - '+.claude.ai'
+  - '+.claude.com'
+  - '+.anthropic.com'
+  - '+.claudeusercontent.com'
+  - '+.claudemcpclient.com'
+  - '+.chatgpt.com'
+  - '+.openai.com'
+  - '+.oaistatic.com'
+  - '+.oaiusercontent.com'
+  - '+.sora.com'
+  - '+.gemini.google.com'
+  - '+.aistudio.google.com'
+  - '+.generativelanguage.googleapis.com'
+  - '+.notebooklm.google.com'
+  - '+.x.ai'
+  - '+.grok.com'
+  - '+.cursor.sh'
+  - '+.cursor.com'
+  - '+.perplexity.ai'
+  - '+.poe.com'
+  - '+.copilot.microsoft.com'
+  - '+.githubcopilot.com'

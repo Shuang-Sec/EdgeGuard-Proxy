@@ -1,0 +1,27 @@
+# Reference Linux Desktop Clash Verge Rev / Mihomo Runtime Settings (`config.yaml`)
+# Key hardening options:
+#   - `ipv6: false` + `tun.strict-route: true` blocks both AAAA DNS and literal IPv6 leaks
+#   - `tun.route-exclude-address` excludes private LAN + your VPS IPv4 at the kernel ip-rule layer
+#   - `tun.stack: system` uses native Linux netstack for high throughput and low CPU overhead
+
+mixed-port: 7897
+log-level: info
+allow-lan: false
+ipv6: false
+mode: rule
+find-process-mode: strict
+unified-delay: true
+tun:
+  enable: true
+  stack: system
+  auto-route: true
+  strict-route: true
+  auto-detect-interface: true
+  dns-hijack:
+  - any:53
+  - tcp://any:53
+  route-exclude-address:
+  - 192.168.0.0/16
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - __VPS_IP__/32

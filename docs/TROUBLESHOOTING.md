@@ -20,32 +20,52 @@
 
 ## 2. 如何确认 `TCP 443` 兜底通道是否正常运行或曾经触发接管？
 
-直接运行服务端只读巡检脚本（不暴露任何密钥或隐藏路径）：
+直接运行服务端只读巡检脚本（不暴露任何密钥或隐藏路径，自动兼容 `ws` 与 `xhttp` 模式）：
 ```bash
 sudo bash scripts/healthcheck-server.sh --hours 24
 ```
 观察以下三项输出：
-- `xray-fallback : active`（内存通常 `< 15 MB`）
+- `xray-fallback : active (RAM=... MB, transport=ws|xhttp)`（内存通常 `< 15 MB`）
 - `Last 24h Fallback: xray_errors=0, real_failover_sessions=<N>`（`N > 0` 说明过去 24 小时内确实自动帮你顶住了 `N` 次 UDP 抖动/黑洞）
-- `Masquerade Probe : GET / -> HTTP 200 | plain GET ws-path -> HTTP 404`（确认伪装站与防主动探测正常）
+- `Masquerade Probe : GET / -> HTTP 200 | plain GET fallback-path -> HTTP 404`（确认伪装站与防主动探测正常）
 
 ---
 
-## 3. VPS 上已经跑了其他 Caddy 站点，如何无感接入？
+## 3. 切换 `FALLBACK_TRANSPORT=xhttp` 后客户端报错或无法连通？
+
+请按顺序核查三点（详见 [docs/TRANSPORTS.md](TRANSPORTS.md)）：
+1. **客户端 Mihomo 内核版本**：XHTTP 需要 **Mihomo ≥ v1.19**（确保 Clash Verge Rev、FlClash、Clash Mi 已升级到较新版内核）。
+2. **服务端 Xray-core 版本**：在 VPS 执行 `/usr/local/bin/xray version`，确认版本 ≥ `v24.11+`；若较旧，删除旧二进制后重新运行 `install-server.sh` 即可自动拉取校验最新版。
+3. **Caddy 与 Xray 配置同步**：确认服务端 `Caddyfile` 已更新为 `reverse_proxy h2c://127.0.0.1:<port>`，且两端 `XHTTP_MODE`（推荐 `stream-one`）一致。
+
+---
+
+## 4. 使用 `lan-qr-share.py` 扫码导入时手机无法访问或扫不出？
+
+1. **多网卡（VMware / WSL / Docker）选错网段**：若主机同时存在多个私有网卡，脚本会打印 `Other NICs` 列表，使用 `--bind <你的真实 Wi-Fi 局域网 IP>` 指定即可：
+   ```bash
+   python3 scripts/lan-qr-share.py --profile ios --bind 192.168.1.100
+   ```
+2. **Windows / Linux 本机防火墙拦截入站临时端口**：若手机提示连接超时，可指定固定局域网端口（如 `--port 18080`）并在本机防火墙临时放行局域网入站，或切换无线网络配置文件为“专用网络（Private）”。
+3. **浅色背景终端二维码反色难识别**：添加 `--invert` 参数翻转明暗极性，或在旧版终端使用 `--ascii` 纯 ASCII 渲染。
+
+---
+
+## 5. VPS 上已经跑了其他 Caddy 站点，如何无感接入？
 
 不要用 `dist/server/caddy/Caddyfile` 覆盖原有配置，改用渲染器自动生成的独立站点片段：
-- 打开 `dist/server/caddy/edgeguard-site-snippet.caddy`
+- 打开 `dist/server/caddy/edgeguard-site-snippet.caddy`（已自动适配你选择的 `ws` 或 `xhttp`）
 - 将其中 `__PROXY_DOMAIN__ { ... }` 块追加到你原有的 `/etc/caddy/Caddyfile`
 - 校验并平滑重启：
   ```bash
   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   sudo systemctl restart caddy
   ```
-  > 注：如果原 Caddyfile 开启了 `admin off`，`systemctl reload caddy` 会因管理接口关闭而报错，直接使用 `systemctl restart caddy`（耗时 < 200 ms）即可。
+  > 注：如果原 Caddyfile 开启了 `admin off`，`systemctl reload caddy` 会因管理接口关闭而报错，直接使用 `systemctl restart caddy`（耗时 `< 200 ms`）即可。
 
 ---
 
-## 4. 浏览器里访问 AI 网站时，如何确保浏览器没有私自绕过 TUN？
+## 6. 浏览器里访问 AI 网站时，如何确保浏览器没有私自绕过 TUN？
 
 1. 检查 **Chrome / Edge** 设置 → 隐私和安全 → 安全 → **使用安全 DNS**：保持默认跟随系统（不要手动指定国内 DoH，如阿里/腾讯 DoH）。
 2. 运行本仓库自带的全维度零泄露验收脚本（含实时抓取 Claude / ChatGPT 线上 CSP 子域检测）：
@@ -55,7 +75,7 @@ sudo bash scripts/healthcheck-server.sh --hours 24
 
 ---
 
-## 5. iPadOS / iOS Clash Mi 后台偶发闪退怎么办？
+## 7. iPadOS / iOS Clash Mi 后台偶发闪退怎么办？
 
 iOS 系统对 VPN `NetworkExtension` 实施严格的 **50 MB 内存硬限制**。请确认：
 - 使用的是 `dist/client/ios-clash-mi/clashmi-ios.yaml`（基于 `.mrs` 二进制规则集，而非全量 `geosite.dat`）；
@@ -64,7 +84,15 @@ iOS 系统对 VPN `NetworkExtension` 实施严格的 **50 MB 内存硬限制**�
 
 ---
 
-## 6. Windows 宽带闪断后系统提示无网或事件日志出现 `Tcpip 4231 / 4266`
+## 8. 监控告警定时器未收到推送如何排查？
+
+参考 [docs/MONITORING.md](MONITORING.md)，直接运行 `--dry-run` 检查配置解析、阈值触发与脱敏输出，并查看 `journalctl -u edgeguard-monitor.service -n 30 --no-pager`：
+- 确认 `/etc/edgeguard-monitor/alert.env` 中的 Webhook / Telegram / 飞书 URL 均以 `https://` 开头；
+- 确认未被冷却期抑制（删除 `/var/lib/edgeguard-monitor/state.json` 可重置冷却状态以手动复测）。
+
+---
+
+## 9. Windows 宽带闪断后系统提示无网或事件日志出现 `Tcpip 4231 / 4266`
 
 Windows 默认 IPv4 动态端口仅 `16,384` 个，宽带闪断重连风暴容易打满端口池。以管理员身份运行一次扩充脚本将其扩大到 `49,152`（重启永久生效）：
 ```powershell

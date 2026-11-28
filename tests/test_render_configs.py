@@ -22,7 +22,7 @@ render_mod = load_module("render_configs", "scripts/render-configs.py")
 
 
 class TestRenderConfigs(unittest.TestCase):
-    def test_example_render_standard_and_cn_games(self):
+    def test_example_render_standard_and_cn_games_all_platforms(self):
         with tempfile.TemporaryDirectory() as tmp:
             std_dir = Path(tmp) / "std"
             game_dir = Path(tmp) / "games"
@@ -30,7 +30,7 @@ class TestRenderConfigs(unittest.TestCase):
             render_mod.render_all(render_mod.example_values(), std_dir, with_cn_games=False, is_example=True)
             render_mod.render_all(render_mod.example_values(), game_dir, with_cn_games=True, is_example=True)
 
-            # Expected files exist and have LF-only endings
+            # Expected files across server + 5 client platforms + monitoring have LF-only endings
             expected = [
                 "server/caddy/Caddyfile",
                 "server/caddy/edgeguard-site-snippet.caddy",
@@ -39,8 +39,21 @@ class TestRenderConfigs(unittest.TestCase):
                 "server/firewall/hysteria2-firewall",
                 "server/firewall/hysteria2-firewall-remove",
                 "server/cert-sync/sync-caddy-hysteria2-cert.sh",
+                "server/monitoring/alert.env.example",
+                "server/monitoring/edgeguard-monitor.service",
+                "server/monitoring/edgeguard-monitor.timer",
+                "server/monitoring/healthcheck-server.sh",
+                "server/monitoring/alert-monitor.py",
                 "client/windows-clash-verge/profile.yaml",
                 "client/windows-clash-verge/dns_config.yaml",
+                "client/windows-clash-verge/config.yaml.example",
+                "client/macos-clash-verge/profile.yaml",
+                "client/macos-clash-verge/dns_config.yaml",
+                "client/macos-clash-verge/config.yaml.example",
+                "client/linux-clash-verge/profile.yaml",
+                "client/linux-clash-verge/dns_config.yaml",
+                "client/linux-clash-verge/config.yaml.example",
+                "client/android-flclash/flclash-android.yaml",
                 "client/ios-clash-mi/clashmi-ios.yaml",
             ]
             for rel in expected:
@@ -61,6 +74,46 @@ class TestRenderConfigs(unittest.TestCase):
             game_dns = (game_dir / "client/windows-clash-verge/dns_config.yaml").read_text(encoding="utf-8")
             self.assertNotIn("+.anticheatexpert.com", std_dns)
             self.assertIn("+.anticheatexpert.com", game_dns)
+
+    def test_xhttp_fallback_transport_rendering_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode, expected_caddy_method in [("stream-one", "method POST"), ("packet-up", "method GET POST"), ("auto", "method GET POST")]:
+                out = Path(tmp) / f"xhttp-{mode}"
+                render_mod.render_all(
+                    render_mod.example_values(fallback_transport="xhttp", xhttp_mode=mode),
+                    out,
+                    with_cn_games=False,
+                    is_example=True,
+                )
+
+                xray_doc = json.loads((out / "server/xray/config.json").read_text(encoding="utf-8"))
+                ss = xray_doc["inbounds"][0]["streamSettings"]
+                self.assertEqual(ss["network"], "xhttp")
+                self.assertEqual(ss["xhttpSettings"]["path"], "/edge-sync-example-path")
+                self.assertEqual(ss["xhttpSettings"]["mode"], mode)
+
+                for caddy_rel in ("server/caddy/Caddyfile", "server/caddy/edgeguard-site-snippet.caddy"):
+                    txt = (out / caddy_rel).read_text(encoding="utf-8")
+                    self.assertIn("reverse_proxy h2c://127.0.0.1:28443", txt)
+                    self.assertIn(expected_caddy_method, txt)
+                    self.assertIn("header_up -X-Forwarded-For", txt)
+                    self.assertNotIn("header Upgrade websocket", txt)
+
+                for client_rel in (
+                    "client/windows-clash-verge/profile.yaml",
+                    "client/macos-clash-verge/profile.yaml",
+                    "client/linux-clash-verge/profile.yaml",
+                    "client/android-flclash/flclash-android.yaml",
+                    "client/ios-clash-mi/clashmi-ios.yaml",
+                ):
+                    doc = yaml.safe_load((out / client_rel).read_text(encoding="utf-8"))
+                    fb = [p for p in doc["proxies"] if p["name"] == "Fallback-VLESS-TCP443"][0]
+                    self.assertEqual(fb["network"], "xhttp", f"{client_rel} should render xhttp")
+                    self.assertEqual(fb["alpn"], ["h2"])
+                    self.assertEqual(fb["xhttp-opts"]["mode"], mode)
+                    self.assertEqual(fb["xhttp-opts"]["path"], "/edge-sync-example-path")
+                    self.assertEqual(fb["xhttp-opts"]["host"], "proxy.example.com")
+                    self.assertNotIn("ws-opts", fb)
 
     def test_auto_generate_and_save_secrets_idempotency(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,10 +137,10 @@ class TestRenderConfigs(unittest.TestCase):
                 save_secrets_env=env_file,
             )
 
-            # Verify generated secrets have strong format and were written back to .env
             self.assertEqual(len(cfg1["HY2_PASSWORD"]), 64)
             uuid.UUID(cfg1["XRAY_UUID"])
             self.assertTrue(cfg1["WS_PATH"].startswith("/edge-sync-"))
+            self.assertEqual(cfg1["FALLBACK_TRANSPORT"], "ws")
             saved_txt = env_file.read_text(encoding="utf-8")
             self.assertIn("# comment preserved", saved_txt)
             self.assertIn(f"HY2_PASSWORD={cfg1['HY2_PASSWORD']}", saved_txt)
@@ -105,10 +158,17 @@ class TestRenderConfigs(unittest.TestCase):
             self.assertEqual(cfg1["XRAY_UUID"], cfg2["XRAY_UUID"])
             self.assertEqual(cfg1["WS_PATH"], cfg2["WS_PATH"])
 
-            # Verify EXTRA_DIRECT_DOMAINS propagated into hosts and rules
-            dns_doc = yaml.safe_load((out2 / "client/windows-clash-verge/dns_config.yaml").read_text(encoding="utf-8"))
-            self.assertEqual(dns_doc["hosts"]["api.example.com"], "203.0.113.20")
-            self.assertEqual(dns_doc["hosts"]["dash.example.com"], "203.0.113.20")
+            # Verify EXTRA_DIRECT_DOMAINS propagated into all desktop/mobile hosts
+            for dns_rel in (
+                "client/windows-clash-verge/dns_config.yaml",
+                "client/macos-clash-verge/dns_config.yaml",
+                "client/linux-clash-verge/dns_config.yaml",
+                "client/android-flclash/flclash-android.yaml",
+                "client/ios-clash-mi/clashmi-ios.yaml",
+            ):
+                doc = yaml.safe_load((out2 / dns_rel).read_text(encoding="utf-8"))
+                self.assertEqual(doc["hosts"]["api.example.com"], "203.0.113.20", dns_rel)
+                self.assertEqual(doc["hosts"]["dash.example.com"], "203.0.113.20", dns_rel)
 
             xray_doc = json.loads((out2 / "server/xray/config.json").read_text(encoding="utf-8"))
             self.assertEqual(xray_doc["inbounds"][0]["settings"]["clients"][0]["id"], cfg1["XRAY_UUID"])
@@ -131,6 +191,14 @@ class TestRenderConfigs(unittest.TestCase):
         missing_domain = dict(base, PROXY_DOMAIN="")
         with self.assertRaises(ValueError):
             render_mod.validate_and_fill(missing_domain, is_example=True)
+
+        bad_transport = dict(base, FALLBACK_TRANSPORT="grpc")
+        with self.assertRaises(ValueError):
+            render_mod.validate_and_fill(bad_transport, is_example=True)
+
+        bad_xhttp_mode = dict(base, FALLBACK_TRANSPORT="xhttp", XHTTP_MODE="invalid-mode")
+        with self.assertRaises(ValueError):
+            render_mod.validate_and_fill(bad_xhttp_mode, is_example=True)
 
 
 if __name__ == "__main__":

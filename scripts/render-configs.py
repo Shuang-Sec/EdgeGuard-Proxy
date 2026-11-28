@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Render EdgeGuard-Proxy server and client templates from local `.env` into `dist/`.
+"""Render EdgeGuard-Proxy server and cross-platform client templates from `.env` into `dist/`.
 
 Design goals:
-- Keep all real IPs, domains, passwords, UUIDs, and WebSocket paths out of Git.
+- Keep all real IPs, domains, passwords, UUIDs, and fallback paths out of Git.
 - Auto-generate cryptographically random credentials when left blank in `.env`.
 - Optionally persist auto-generated secrets back into `.env` (`--save-secrets`) so
   future re-renders preserve deployed credentials.
+- Support both default `ws` (WebSocket) and optional next-gen `xhttp` fallback transports
+  (`FALLBACK_TRANSPORT=ws|xhttp`, `XHTTP_MODE=stream-one|packet-up|auto`).
+- Render cross-platform clients: Windows, macOS, Linux desktop (Clash Verge Rev / Mihomo),
+  Android (FlClash / CMFA `.mrs`), and iPadOS/iOS (Clash Mi `.mrs`).
 - Support `--with-cn-games` to inject optional domestic game/anti-cheat direct rules.
 - Support `--example-check` using RFC 5737 / RFC 2606 placeholders for CI validation.
 """
@@ -23,6 +27,9 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+VALID_FALLBACK_TRANSPORTS = ("ws", "xhttp")
+VALID_XHTTP_MODES = ("stream-one", "packet-up", "auto")
 
 CN_GAME_DOMAINS = [
     "+.wegame.com.cn",
@@ -54,9 +61,9 @@ def parse_env_file(path: Path) -> dict[str, str]:
     if not path.exists():
         raise FileNotFoundError(
             f"Config file not found: {path}\n"
-            f"Copy `.env.example` to `.env` and fill in VPS_IP and PROXY_DOMAIN first."
+            f"Copy `.env.example` to `.env` (or run `python3 scripts/init-wizard.py`) first."
         )
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in path.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -87,7 +94,7 @@ def save_generated_secrets_to_env(env_path: Path, generated: dict[str, str]) -> 
         os.chmod(env_path, stat.S_IRUSR | stat.S_IWUSR)
 
 
-def example_values() -> dict[str, str]:
+def example_values(fallback_transport: str = "ws", xhttp_mode: str = "stream-one") -> dict[str, str]:
     return {
         "VPS_IP": "203.0.113.10",
         "PROXY_DOMAIN": "proxy.example.com",
@@ -97,6 +104,8 @@ def example_values() -> dict[str, str]:
         "HY2_HOP_END": "25443",
         "HY2_HOP_INTERVAL": "30",
         "XRAY_LOCAL_PORT": "28443",
+        "FALLBACK_TRANSPORT": fallback_transport,
+        "XHTTP_MODE": xhttp_mode,
         "SERVER_UP_MBPS": "300",
         "SERVER_DOWN_MBPS": "300",
         "PC_UP_MBPS": "45",
@@ -129,6 +138,8 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
         "HY2_HOP_END": "25443",
         "HY2_HOP_INTERVAL": "30",
         "XRAY_LOCAL_PORT": "28443",
+        "FALLBACK_TRANSPORT": "ws",
+        "XHTTP_MODE": "stream-one",
         "SERVER_UP_MBPS": "300",
         "SERVER_DOWN_MBPS": "300",
         "PC_UP_MBPS": "45",
@@ -139,6 +150,16 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
     for k, v in defaults.items():
         if not cfg.get(k):
             cfg[k] = v
+
+    cfg["FALLBACK_TRANSPORT"] = cfg["FALLBACK_TRANSPORT"].strip().lower()
+    if cfg["FALLBACK_TRANSPORT"] not in VALID_FALLBACK_TRANSPORTS:
+        raise ValueError(
+            f"FALLBACK_TRANSPORT must be one of {VALID_FALLBACK_TRANSPORTS}, got: {cfg['FALLBACK_TRANSPORT']}"
+        )
+
+    cfg["XHTTP_MODE"] = cfg["XHTTP_MODE"].strip().lower()
+    if cfg["XHTTP_MODE"] not in VALID_XHTTP_MODES:
+        raise ValueError(f"XHTTP_MODE must be one of {VALID_XHTTP_MODES}, got: {cfg['XHTTP_MODE']}")
 
     # Validate integer ports/rates
     for k in [
@@ -190,6 +211,82 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
     return cfg, generated
 
 
+def build_caddy_fallback_block(cfg: dict[str, str]) -> str:
+    transport = cfg["FALLBACK_TRANSPORT"]
+    ws_path = cfg["WS_PATH"]
+    local_port = cfg["XRAY_LOCAL_PORT"]
+
+    if transport == "ws":
+        return (
+            "\t@vless_ws {\n"
+            f"\t\tpath {ws_path}\n"
+            "\t\theader Upgrade websocket\n"
+            "\t}\n"
+            "\thandle @vless_ws {\n"
+            f"\t\treverse_proxy 127.0.0.1:{local_port} {{\n"
+            "\t\t\tflush_interval -1\n"
+            "\t\t\theader_up -X-Forwarded-For\n"
+            "\t\t}\n"
+            "\t}"
+        )
+
+    # XHTTP over HTTP/2 cleartext (h2c) to local Xray
+    xhttp_mode = cfg["XHTTP_MODE"]
+    methods = "POST" if xhttp_mode == "stream-one" else "GET POST"
+    return (
+        "\t@vless_xhttp {\n"
+        f"\t\tpath {ws_path} {ws_path}/*\n"
+        f"\t\tmethod {methods}\n"
+        "\t}\n"
+        "\thandle @vless_xhttp {\n"
+        f"\t\treverse_proxy h2c://127.0.0.1:{local_port} {{\n"
+        "\t\t\tflush_interval -1\n"
+        "\t\t\theader_up -X-Forwarded-For\n"
+        "\t\t}\n"
+        "\t}"
+    )
+
+
+def build_client_fallback_proxy_block(cfg: dict[str, str], indent: int = 0) -> str:
+    pad = " " * indent
+    transport = cfg["FALLBACK_TRANSPORT"]
+    common = [
+        f"{pad}- name: Fallback-VLESS-TCP443",
+        f"{pad}  type: vless",
+        f"{pad}  server: {cfg['VPS_IP']}",
+        f"{pad}  port: 443",
+        f"{pad}  uuid: {cfg['XRAY_UUID']}",
+        f"{pad}  tls: true",
+        f"{pad}  servername: {cfg['PROXY_DOMAIN']}",
+        f"{pad}  skip-cert-verify: false",
+        f"{pad}  client-fingerprint: chrome",
+    ]
+    if transport == "ws":
+        extra = [
+            f"{pad}  alpn:",
+            f"{pad}  - http/1.1" if indent == 0 else f"{pad}    - http/1.1",
+            f"{pad}  udp: true",
+            f"{pad}  network: ws",
+            f"{pad}  ws-opts:",
+            f"{pad}    path: {cfg['WS_PATH']}",
+            f"{pad}    headers:",
+            f"{pad}      Host: {cfg['PROXY_DOMAIN']}",
+        ]
+    else:
+        extra = [
+            f"{pad}  alpn:",
+            f"{pad}  - h2" if indent == 0 else f"{pad}    - h2",
+            f"{pad}  udp: true",
+            f"{pad}  network: xhttp",
+            f"{pad}  xhttp-opts:",
+            f"{pad}    path: {cfg['WS_PATH']}",
+            f"{pad}    host: {cfg['PROXY_DOMAIN']}",
+            f"{pad}    mode: {cfg['XHTTP_MODE']}",
+            f"{pad}    x-padding-bytes: 100-1000",
+        ]
+    return "\n".join(common + extra)
+
+
 def build_replacements(cfg: dict[str, str], with_cn_games: bool) -> dict[str, str]:
     extras = [d.strip() for d in cfg.get("EXTRA_DIRECT_DOMAINS", "").split(",") if d.strip()]
     all_own = [cfg["PROXY_DOMAIN"]] + extras
@@ -223,6 +320,8 @@ def build_replacements(cfg: dict[str, str], with_cn_games: bool) -> dict[str, st
         "__HY2_HOP_END__": cfg["HY2_HOP_END"],
         "__HY2_HOP_INTERVAL__": cfg["HY2_HOP_INTERVAL"],
         "__XRAY_LOCAL_PORT__": cfg["XRAY_LOCAL_PORT"],
+        "__FALLBACK_TRANSPORT__": cfg["FALLBACK_TRANSPORT"],
+        "__XHTTP_MODE__": cfg["XHTTP_MODE"],
         "__SERVER_UP_MBPS__": cfg["SERVER_UP_MBPS"],
         "__SERVER_DOWN_MBPS__": cfg["SERVER_DOWN_MBPS"],
         "__PC_UP_MBPS__": cfg["PC_UP_MBPS"],
@@ -232,6 +331,9 @@ def build_replacements(cfg: dict[str, str], with_cn_games: bool) -> dict[str, st
         "__HY2_PASSWORD__": cfg["HY2_PASSWORD"],
         "__XRAY_UUID__": cfg["XRAY_UUID"],
         "__WS_PATH__": cfg["WS_PATH"],
+        "__CADDY_FALLBACK_BLOCK__": build_caddy_fallback_block(cfg),
+        "__FALLBACK_PROXY_BLOCK__": build_client_fallback_proxy_block(cfg, indent=0),
+        "__MOBILE_FALLBACK_PROXY_BLOCK__": build_client_fallback_proxy_block(cfg, indent=2),
         "__EXTRA_DIRECT_RULES__": extra_direct_rules,
         "__IOS_EXTRA_DIRECT_RULES__": ios_extra_direct_rules,
         "__EXTRA_FAKE_IP_FILTERS__": extra_fake_ip_filters,
@@ -280,17 +382,30 @@ def render_all(
     if out_dir.exists():
         shutil.rmtree(out_dir)
 
+    xray_src = (
+        "server/xray/config-xhttp.json.tmpl"
+        if cfg["FALLBACK_TRANSPORT"] == "xhttp"
+        else "server/xray/config.json.tmpl"
+    )
+
     template_map = [
         ("server/caddy/Caddyfile.tmpl", "server/caddy/Caddyfile"),
         ("server/caddy/edgeguard-site-snippet.caddy.tmpl", "server/caddy/edgeguard-site-snippet.caddy"),
         ("server/hysteria2/server.yaml.tmpl", "server/hysteria2/server.yaml"),
-        ("server/xray/config.json.tmpl", "server/xray/config.json"),
+        (xray_src, "server/xray/config.json"),
         ("server/firewall/hysteria2-firewall.sh.tmpl", "server/firewall/hysteria2-firewall"),
         ("server/firewall/hysteria2-firewall-remove.sh.tmpl", "server/firewall/hysteria2-firewall-remove"),
         ("server/cert-sync/sync-caddy-hysteria2-cert.sh.tmpl", "server/cert-sync/sync-caddy-hysteria2-cert.sh"),
         ("client/windows-clash-verge/profile.yaml.tmpl", "client/windows-clash-verge/profile.yaml"),
         ("client/windows-clash-verge/dns_config.yaml.tmpl", "client/windows-clash-verge/dns_config.yaml"),
         ("client/windows-clash-verge/config.yaml.example", "client/windows-clash-verge/config.yaml.example"),
+        ("client/macos-clash-verge/profile.yaml.tmpl", "client/macos-clash-verge/profile.yaml"),
+        ("client/macos-clash-verge/dns_config.yaml.tmpl", "client/macos-clash-verge/dns_config.yaml"),
+        ("client/macos-clash-verge/config.yaml.example", "client/macos-clash-verge/config.yaml.example"),
+        ("client/linux-clash-verge/profile.yaml.tmpl", "client/linux-clash-verge/profile.yaml"),
+        ("client/linux-clash-verge/dns_config.yaml.tmpl", "client/linux-clash-verge/dns_config.yaml"),
+        ("client/linux-clash-verge/config.yaml.example", "client/linux-clash-verge/config.yaml.example"),
+        ("client/android-flclash/flclash-android.yaml.tmpl", "client/android-flclash/flclash-android.yaml"),
         ("client/ios-clash-mi/clashmi-ios.yaml.tmpl", "client/ios-clash-mi/clashmi-ios.yaml"),
     ]
 
@@ -302,6 +417,11 @@ def render_all(
         ("server/firewall/hysteria2-firewall.service", "server/firewall/hysteria2-firewall.service"),
         ("server/cert-sync/sync-caddy-hysteria2-cert.service", "server/cert-sync/sync-caddy-hysteria2-cert.service"),
         ("server/cert-sync/sync-caddy-hysteria2-cert.timer", "server/cert-sync/sync-caddy-hysteria2-cert.timer"),
+        ("server/monitoring/alert.env.example", "server/monitoring/alert.env.example"),
+        ("server/monitoring/edgeguard-monitor.service", "server/monitoring/edgeguard-monitor.service"),
+        ("server/monitoring/edgeguard-monitor.timer", "server/monitoring/edgeguard-monitor.timer"),
+        ("scripts/healthcheck-server.sh", "server/monitoring/healthcheck-server.sh"),
+        ("scripts/alert-monitor.py", "server/monitoring/alert-monitor.py"),
         ("server/sysctl/99-hysteria2-udp.conf", "server/sysctl/99-hysteria2-udp.conf"),
         ("server/sysctl/99-tcp-bbr.conf", "server/sysctl/99-tcp-bbr.conf"),
     ]
@@ -327,6 +447,13 @@ def render_all(
             "client/windows-clash-verge/profile.yaml",
             "client/windows-clash-verge/dns_config.yaml",
             "client/windows-clash-verge/config.yaml.example",
+            "client/macos-clash-verge/profile.yaml",
+            "client/macos-clash-verge/dns_config.yaml",
+            "client/macos-clash-verge/config.yaml.example",
+            "client/linux-clash-verge/profile.yaml",
+            "client/linux-clash-verge/dns_config.yaml",
+            "client/linux-clash-verge/config.yaml.example",
+            "client/android-flclash/flclash-android.yaml",
             "client/ios-clash-mi/clashmi-ios.yaml",
         ]:
             yaml.safe_load((out_dir / yrel).read_text(encoding="utf-8"))
@@ -341,12 +468,19 @@ def main() -> int:
     parser.add_argument("--env", default=str(ROOT / ".env"), help="Path to local .env file")
     parser.add_argument("--output-dir", default=str(ROOT / "dist"), help="Destination output directory")
     parser.add_argument("--with-cn-games", action="store_true", help="Include optional CN game / ACE / UU Remote direct rules")
+    parser.add_argument("--fallback-transport", choices=VALID_FALLBACK_TRANSPORTS, default=None, help="Override FALLBACK_TRANSPORT (ws or xhttp)")
+    parser.add_argument("--xhttp-mode", choices=VALID_XHTTP_MODES, default=None, help="Override XHTTP_MODE when FALLBACK_TRANSPORT=xhttp")
     parser.add_argument("--save-secrets", action="store_true", help="Persist auto-generated secrets back into `.env`")
     parser.add_argument("--example-check", action="store_true", help="Render using RFC placeholder values (for CI/testing)")
     args = parser.parse_args()
 
     env_path = Path(args.env)
     raw_cfg = example_values() if args.example_check else parse_env_file(env_path)
+    if args.fallback_transport:
+        raw_cfg["FALLBACK_TRANSPORT"] = args.fallback_transport
+    if args.xhttp_mode:
+        raw_cfg["XHTTP_MODE"] = args.xhttp_mode
+
     out_dir = Path(args.output_dir)
     cfg = render_all(
         raw_cfg=raw_cfg,
@@ -356,8 +490,16 @@ def main() -> int:
         save_secrets_env=env_path if args.save_secrets else None,
     )
 
+    transport_desc = cfg["FALLBACK_TRANSPORT"]
+    if transport_desc == "xhttp":
+        transport_desc = f"xhttp ({cfg['XHTTP_MODE']})"
+
     print(f"Rendered EdgeGuard-Proxy configs into: {out_dir}")
-    print(f"  Domain: {cfg['PROXY_DOMAIN']} | VPS IP: {cfg['VPS_IP']} | CN-games addon: {args.with_cn_games}")
+    print(
+        f"  Domain: {cfg['PROXY_DOMAIN']} | VPS IP: {cfg['VPS_IP']} | "
+        f"Fallback: {transport_desc} | CN-games addon: {args.with_cn_games}"
+    )
+    print("  Clients: windows-clash-verge, macos-clash-verge, linux-clash-verge, android-flclash, ios-clash-mi")
     if args.save_secrets and not args.example_check:
         print(f"  Persisted any newly generated credentials into: {env_path}")
     if not args.example_check:

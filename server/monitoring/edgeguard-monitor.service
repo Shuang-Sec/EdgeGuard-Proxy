@@ -1,0 +1,13 @@
+[Unit]
+Description=EdgeGuard-Proxy Lightweight Health & Alert Monitor
+After=network-online.target caddy.service hysteria2.service xray-fallback.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/edgeguard-alert-monitor.py --healthcheck-cmd "/usr/local/sbin/edgeguard-healthcheck.sh --json" --env-file /etc/edgeguard-monitor/alert.env --state-file /var/lib/edgeguard-monitor/state.json
+StateDirectory=edgeguard-monitor
+StateDirectoryMode=0750
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
