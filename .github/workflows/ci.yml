@@ -11,12 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (full history for sanitization scan)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -26,23 +26,36 @@ jobs:
       - name: Run strict privacy & sanitization gate (files + full git history)
         run: python3 scripts/audit-sanitization.py --check-git-history
 
-      - name: Compile-check Python scripts
-        run: python3 -m py_compile scripts/render-configs.py scripts/verify-client.py scripts/chaos-udp-failover.py scripts/audit-sanitization.py
+      - name: Compile-check Python scripts & tests
+        run: python3 -m py_compile scripts/*.py tests/*.py
+
+      - name: Run unit & architectural security-invariant test suite
+        run: python3 -m unittest discover -s tests -v
 
       - name: Render example server & client configs (standard + CN-games addon)
         run: |
           python3 scripts/render-configs.py --example-check --output-dir .tmp-ci-std
           python3 scripts/render-configs.py --example-check --with-cn-games --output-dir .tmp-ci-games
 
-      - name: Validate shell scripts syntax & ShellCheck
+      - name: Validate shell scripts syntax, dry-run & ShellCheck
         run: |
-          bash -n scripts/install-server.sh
-          bash -n .tmp-ci-games/server/cert-sync/sync-caddy-hysteria2-cert.sh
-          bash -n .tmp-ci-games/server/firewall/hysteria2-firewall
-          bash -n .tmp-ci-games/server/firewall/hysteria2-firewall-remove
-          shellcheck -S warning scripts/install-server.sh .tmp-ci-games/server/cert-sync/sync-caddy-hysteria2-cert.sh .tmp-ci-games/server/firewall/hysteria2-firewall .tmp-ci-games/server/firewall/hysteria2-firewall-remove
+          SHELL_SCRIPTS=(
+            scripts/install-server.sh
+            scripts/uninstall-server.sh
+            scripts/healthcheck-server.sh
+            scripts/install-git-hooks.sh
+            .tmp-ci-games/server/cert-sync/sync-caddy-hysteria2-cert.sh
+            .tmp-ci-games/server/firewall/hysteria2-firewall
+            .tmp-ci-games/server/firewall/hysteria2-firewall-remove
+          )
+          for s in "${SHELL_SCRIPTS[@]}"; do
+            bash -n "$s"
+          done
+          shellcheck -S warning "${SHELL_SCRIPTS[@]}"
+          bash scripts/install-server.sh --dist-dir .tmp-ci-games/server --dry-run
+          bash scripts/uninstall-server.sh --dry-run
 
-      - name: Validate rendered configs with official Mihomo core
+      - name: Validate rendered client configs with official Mihomo core
         run: |
           MIHOMO_URL="$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].startswith('mihomo-linux-amd64-v') and a['name'].endswith('.gz')]; print(urls[0])")"
           curl -fsSL "${MIHOMO_URL}" -o /tmp/mihomo.gz
@@ -53,3 +66,24 @@ jobs:
           curl -fsSL https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat -o /tmp/mihomo-dir/geoip.dat
           /tmp/mihomo -d /tmp/mihomo-dir -t -f .tmp-ci-std/client/windows-clash-verge/profile.yaml
           /tmp/mihomo -d /tmp/mihomo-dir -t -f .tmp-ci-games/client/windows-clash-verge/profile.yaml
+
+      - name: Validate rendered Xray fallback config with official Xray-core (SHA-256 verified)
+        run: |
+          XRAY_VER="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")"
+          XRAY_BASE="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VER}"
+          curl -fsSL "${XRAY_BASE}/Xray-linux-64.zip" -o /tmp/xray.zip
+          curl -fsSL "${XRAY_BASE}/Xray-linux-64.zip.dgst" -o /tmp/xray.zip.dgst
+          EXPECTED_SHA="$(awk -F'= ' '/^SHA2-256=/{print $2}' /tmp/xray.zip.dgst | tr -d ' \r\n')"
+          ACTUAL_SHA="$(sha256sum /tmp/xray.zip | awk '{print $1}')"
+          test -n "${EXPECTED_SHA}" && test "${EXPECTED_SHA}" = "${ACTUAL_SHA}"
+          unzip -q /tmp/xray.zip -d /tmp/xray-bin
+          chmod +x /tmp/xray-bin/xray
+          XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -test -config .tmp-ci-games/server/xray/config.json
+
+      - name: Validate rendered Caddyfile with official Caddy binary
+        run: |
+          CADDY_URL="$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | python3 -c "import sys,json; assets=json.load(sys.stdin)['assets']; urls=[a['browser_download_url'] for a in assets if a['name'].endswith('_linux_amd64.tar.gz')]; print(urls[0])")"
+          curl -fsSL "${CADDY_URL}" -o /tmp/caddy.tar.gz
+          tar -xzf /tmp/caddy.tar.gz -C /tmp caddy
+          chmod +x /tmp/caddy
+          /tmp/caddy validate --config .tmp-ci-games/server/caddy/Caddyfile --adapter caddyfile

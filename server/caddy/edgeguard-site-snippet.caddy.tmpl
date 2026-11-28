@@ -1,0 +1,29 @@
+# Standalone Caddy site snippet for servers that already host other Caddy sites.
+# Import or paste this block into your existing `/etc/caddy/Caddyfile`, then run:
+#   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+#   sudo systemctl restart caddy
+
+__PROXY_DOMAIN__ {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@vless_ws {
+		path __WS_PATH__
+		header Upgrade websocket
+	}
+	handle @vless_ws {
+		reverse_proxy 127.0.0.1:__XRAY_LOCAL_PORT__ {
+			flush_interval -1
+			header_up -X-Forwarded-For
+		}
+	}
+
+	handle {
+		root * /var/www/edgeguard-masq
+		file_server
+	}
+}

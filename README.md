@@ -82,17 +82,22 @@ EdgeGuard-Proxy/
 │   ├── windows-clash-verge/                   # Clash Verge Rev (Mihomo) 模板 + 可选国产游戏/反作弊直连扩展
 │   └── ios-clash-mi/                          # iPadOS/iOS Clash Mi 轻量 .mrs 二进制规则集模板
 ├── scripts/
-│   ├── render-configs.py                      # 读取本地 .env 自动生成随机强密码/UUID/WS路径并输出至 dist/
+│   ├── render-configs.py                      # 读取本地 .env 自动生成随机凭据（支持 --save-secrets / --with-cn-games）
 │   ├── install-server.sh                      # Ubuntu/Debian (amd64/arm64) 服务端幂等部署脚本（含 SHA-256 校验）
+│   ├── uninstall-server.sh                    # 服务端一键幂等卸载与安全回滚脚本（保留 Caddy 不影响他站）
+│   ├── healthcheck-server.sh                  # 服务端只读巡检工具（服务/内存/证书到期/UDP 丢包/兜底接管统计）
 │   ├── verify-client.py                       # 客户端一键全维度零泄露验收脚本（含 --check-csp 实时 CSP 审计）
 │   ├── chaos-udp-failover.py                  # 自清理 UDP 黑洞混沌演练脚本（验证自动切 TCP 443 与自动回切）
 │   ├── audit-sanitization.py                  # 开源脱敏门禁扫描器（拦截真实 IP/UUID/密钥/本地路径/个人邮箱）
+│   ├── install-git-hooks.sh                   # 一键安装本地 Git pre-commit 防泄露钩子
 │   └── windows-expand-dynamic-ports.ps1       # Windows IPv4 动态端口池扩充脚本（16,384 -> 49,152）
+├── tests/                                     # 单元测试与架构安全不变量自动化回归套件
 └── docs/
     ├── ARCHITECTURE.md                        # 核心架构原理、8 层防泄露规则与防 DNS 循环死锁解析
     ├── DEPLOYMENT.md                          # 从零部署全流程（VPS 防火墙、DNS、服务端、Windows & iPadOS）
     ├── BENCHMARKS.md                          # 脱敏实测基准与验收证据汇总
     ├── POSTMORTEMS.md                         # 6 大真实故障排错复盘（踩坑血泪总结）
+    ├── TROUBLESHOOTING.md                     # 常见排障 FAQ 与日常运维巡检手册
     ├── SECURITY.md                            # 安全模型、最小权限清单与合规声明
     └── PRIVACY_CHECKLIST.md                   # 二次开发/Fork 用户的发布前隐私自查清单
 ```
@@ -115,11 +120,11 @@ cp .env.example .env
 
 ### 2. 本地渲染服务端与客户端配置（产物自动被 `.gitignore` 忽略）
 ```bash
-# 标准个人版
-python3 scripts/render-configs.py
+# 标准个人版（--save-secrets 将自动生成的随机凭据回写到 .env，防止下次重新渲染轮换密钥）
+python3 scripts/render-configs.py --save-secrets
 
 # 如需附带国内游戏（三角洲行动/英雄联盟/WeGame/ACE/UU远程）直连加速规则
-python3 scripts/render-configs.py --with-cn-games
+python3 scripts/render-configs.py --save-secrets --with-cn-games
 ```
 
 ### 3. 一键部署服务端（Ubuntu / Debian，自动识别 `amd64` / `arm64`）

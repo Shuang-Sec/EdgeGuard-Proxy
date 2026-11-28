@@ -1,0 +1,42 @@
+name: Bug Report
+description: Report a reproducible bug in templates, scripts, or routing rules
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy Reminder**: NEVER paste your real VPS IP, personal domain, Hysteria 2 password, Xray UUID, WebSocket path, or unsanitized logs into a public GitHub issue! Replace them with `203.0.113.10` and `proxy.example.com`.
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I confirm all IPs, domains, secrets, and local user paths have been removed or redacted.
+          required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Server (Caddy / Hysteria 2 / Xray / Firewall / Cert Sync)
+        - Client — Windows Clash Verge Rev
+        - Client — iPadOS / iOS Clash Mi
+        - Scripts (render / install / healthcheck / verify / chaos / audit)
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug & reproduction steps
+      placeholder: What happened, what did you expect, and what command/config triggered it?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Sanitized Environment Details
+      placeholder: "VPS OS/Arch (e.g. Ubuntu 24.04 arm64), Mihomo version, client OS"
+    validations:
+      required: false

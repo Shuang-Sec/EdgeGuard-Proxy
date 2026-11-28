@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new platform template, verification check, or architecture enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      placeholder: What real-world personal proxy pain point does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      placeholder: Outline the suggested template, script, or rule change and any security/privacy trade-offs.
+    validations:
+      required: true

@@ -4,6 +4,8 @@
 Design goals:
 - Keep all real IPs, domains, passwords, UUIDs, and WebSocket paths out of Git.
 - Auto-generate cryptographically random credentials when left blank in `.env`.
+- Optionally persist auto-generated secrets back into `.env` (`--save-secrets`) so
+  future re-renders preserve deployed credentials.
 - Support `--with-cn-games` to inject optional domestic game/anti-cheat direct rules.
 - Support `--example-check` using RFC 5737 / RFC 2606 placeholders for CI validation.
 """
@@ -15,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import sys
 import uuid
 from pathlib import Path
@@ -62,6 +65,28 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def save_generated_secrets_to_env(env_path: Path, generated: dict[str, str]) -> None:
+    """Write newly generated secret values back into `.env` without clobbering comments."""
+    if not generated or not env_path.exists():
+        return
+    lines = env_path.read_text(encoding="utf-8").splitlines()
+    remaining = dict(generated)
+    updated_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.split("=", 1)[0].strip()
+            if key in remaining:
+                updated_lines.append(f"{key}={remaining.pop(key)}")
+                continue
+        updated_lines.append(line)
+    for key, val in remaining.items():
+        updated_lines.append(f"{key}={val}")
+    write_lf(env_path, "\n".join(updated_lines) + "\n")
+    if os.name != "nt":
+        os.chmod(env_path, stat.S_IRUSR | stat.S_IWUSR)
+
+
 def example_values() -> dict[str, str]:
     return {
         "VPS_IP": "203.0.113.10",
@@ -84,7 +109,8 @@ def example_values() -> dict[str, str]:
     }
 
 
-def validate_and_fill(cfg: dict[str, str], is_example: bool) -> dict[str, str]:
+def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, str], dict[str, str]]:
+    cfg = dict(cfg)
     required = ["VPS_IP", "PROXY_DOMAIN"]
     for key in required:
         if not cfg.get(key):
@@ -111,8 +137,7 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> dict[str, str]:
         "MOBILE_DOWN_MBPS": "120",
     }
     for k, v in defaults.items():
-        cfg.setdefault(k, v)
-        if not cfg[k]:
+        if not cfg.get(k):
             cfg[k] = v
 
     # Validate integer ports/rates
@@ -133,16 +158,25 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> dict[str, str]:
         if val <= 0:
             raise ValueError(f"{k} must be a positive integer, got: {val}")
 
+    for port_key in ("HY2_PORT", "HY2_HOP_START", "HY2_HOP_END", "XRAY_LOCAL_PORT"):
+        pval = int(cfg[port_key])
+        if not (1 <= pval <= 65535):
+            raise ValueError(f"{port_key} out of valid port range 1..65535: {pval}")
+
     if int(cfg["HY2_HOP_START"]) >= int(cfg["HY2_HOP_END"]):
         raise ValueError("HY2_HOP_START must be strictly smaller than HY2_HOP_END.")
 
     # Auto-generate secrets if left blank
+    generated: dict[str, str] = {}
     if not cfg.get("HY2_PASSWORD"):
         cfg["HY2_PASSWORD"] = secrets.token_hex(32)
+        generated["HY2_PASSWORD"] = cfg["HY2_PASSWORD"]
     if not cfg.get("XRAY_UUID"):
         cfg["XRAY_UUID"] = str(uuid.uuid4())
+        generated["XRAY_UUID"] = cfg["XRAY_UUID"]
     if not cfg.get("WS_PATH"):
         cfg["WS_PATH"] = f"/edge-sync-{secrets.token_hex(10)}"
+        generated["WS_PATH"] = cfg["WS_PATH"]
     if not cfg["WS_PATH"].startswith("/"):
         cfg["WS_PATH"] = "/" + cfg["WS_PATH"]
 
@@ -153,7 +187,7 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> dict[str, str]:
             file=sys.stderr,
         )
 
-    return cfg
+    return cfg, generated
 
 
 def build_replacements(cfg: dict[str, str], with_cn_games: bool) -> dict[str, str]:
@@ -214,7 +248,6 @@ def render_text(content: str, mapping: dict[str, str]) -> str:
     out = content
     for token, value in mapping.items():
         if value == "":
-            # Remove empty placeholder-only lines cleanly
             out = re.sub(rf"^{re.escape(token)}\r?\n", "", out, flags=re.M)
             out = out.replace(token, "")
         else:
@@ -231,24 +264,25 @@ def write_lf(path: Path, text: str) -> None:
         f.write(text)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Render EdgeGuard-Proxy templates into dist/")
-    parser.add_argument("--env", default=str(ROOT / ".env"), help="Path to local .env file")
-    parser.add_argument("--output-dir", default=str(ROOT / "dist"), help="Destination output directory")
-    parser.add_argument("--with-cn-games", action="store_true", help="Include optional CN game / ACE / UU Remote direct rules")
-    parser.add_argument("--example-check", action="store_true", help="Render using RFC placeholder values (for CI/testing)")
-    args = parser.parse_args()
+def render_all(
+    raw_cfg: dict[str, str],
+    out_dir: Path,
+    with_cn_games: bool = False,
+    is_example: bool = False,
+    save_secrets_env: Path | None = None,
+) -> dict[str, str]:
+    cfg, generated = validate_and_fill(raw_cfg, is_example=is_example)
+    if save_secrets_env is not None and generated and not is_example:
+        save_generated_secrets_to_env(save_secrets_env, generated)
 
-    raw_cfg = example_values() if args.example_check else parse_env_file(Path(args.env))
-    cfg = validate_and_fill(raw_cfg, is_example=args.example_check)
-    repl = build_replacements(cfg, with_cn_games=args.with_cn_games)
+    repl = build_replacements(cfg, with_cn_games=with_cn_games)
 
-    out_dir = Path(args.output_dir)
     if out_dir.exists():
         shutil.rmtree(out_dir)
 
     template_map = [
         ("server/caddy/Caddyfile.tmpl", "server/caddy/Caddyfile"),
+        ("server/caddy/edgeguard-site-snippet.caddy.tmpl", "server/caddy/edgeguard-site-snippet.caddy"),
         ("server/hysteria2/server.yaml.tmpl", "server/hysteria2/server.yaml"),
         ("server/xray/config.json.tmpl", "server/xray/config.json"),
         ("server/firewall/hysteria2-firewall.sh.tmpl", "server/firewall/hysteria2-firewall"),
@@ -299,8 +333,33 @@ def main() -> int:
     except ImportError:
         pass
 
-    print(f"Rendered {len(template_map)} templates + {len(static_copies)} static files into: {out_dir}")
+    return cfg
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Render EdgeGuard-Proxy templates into dist/")
+    parser.add_argument("--env", default=str(ROOT / ".env"), help="Path to local .env file")
+    parser.add_argument("--output-dir", default=str(ROOT / "dist"), help="Destination output directory")
+    parser.add_argument("--with-cn-games", action="store_true", help="Include optional CN game / ACE / UU Remote direct rules")
+    parser.add_argument("--save-secrets", action="store_true", help="Persist auto-generated secrets back into `.env`")
+    parser.add_argument("--example-check", action="store_true", help="Render using RFC placeholder values (for CI/testing)")
+    args = parser.parse_args()
+
+    env_path = Path(args.env)
+    raw_cfg = example_values() if args.example_check else parse_env_file(env_path)
+    out_dir = Path(args.output_dir)
+    cfg = render_all(
+        raw_cfg=raw_cfg,
+        out_dir=out_dir,
+        with_cn_games=args.with_cn_games,
+        is_example=args.example_check,
+        save_secrets_env=env_path if args.save_secrets else None,
+    )
+
+    print(f"Rendered EdgeGuard-Proxy configs into: {out_dir}")
     print(f"  Domain: {cfg['PROXY_DOMAIN']} | VPS IP: {cfg['VPS_IP']} | CN-games addon: {args.with_cn_games}")
+    if args.save_secrets and not args.example_check:
+        print(f"  Persisted any newly generated credentials into: {env_path}")
     if not args.example_check:
         print("  NOTE: Keep `dist/` and `.env` private; both are ignored by `.gitignore`.")
     return 0

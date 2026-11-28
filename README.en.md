@@ -39,16 +39,19 @@ cd EdgeGuard-Proxy
 cp .env.example .env
 # Edit .env with your VPS_IP and PROXY_DOMAIN (leave secret fields blank to auto-generate)
 
-python3 scripts/render-configs.py                 # Standard profile
-# or: python3 scripts/render-configs.py --with-cn-games
+python3 scripts/render-configs.py --save-secrets                 # Standard profile
+# or: python3 scripts/render-configs.py --save-secrets --with-cn-games
 
 # On your Ubuntu/Debian VPS (amd64 or arm64):
 sudo bash scripts/install-server.sh --dist-dir ./dist/server --dry-run
 sudo bash scripts/install-server.sh --dist-dir ./dist/server
+sudo bash scripts/healthcheck-server.sh                          # Operational healthcheck
 
 # On your client after importing dist/client/windows-clash-verge/profile.yaml:
 python3 scripts/verify-client.py --expected-vps-ip <YOUR_VPS_IP> --proxy-domain <YOUR_DOMAIN> --dns-rounds 20 --check-csp
 ```
+
+> Full troubleshooting FAQ: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Automated tests: `python3 -m unittest discover -s tests -v` | Clean rollback: `sudo bash scripts/uninstall-server.sh --dry-run`
 
 ---
 
