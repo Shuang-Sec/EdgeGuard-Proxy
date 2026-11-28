@@ -449,8 +449,16 @@ def run_quick_leak_audit(expected_vps_ip: str = "") -> dict[str, Any]:
     except Exception:
         lit_v6_blocked = True
 
-    # 4. UDP STUN reflection
-    stun_ip = _stun_probe_host("stun.cloudflare.com", 3478) or ""
+    # 4. UDP STUN reflection (retry across two well-known STUN servers for resilience under UDP jitter)
+    stun_ip = ""
+    for stun_host, stun_port in (("stun.cloudflare.com", 3478), ("stun.l.google.com", 19302)):
+        for _ in range(2):
+            res = _stun_probe_host(stun_host, stun_port, timeout=3.0)
+            if res:
+                stun_ip = res
+                break
+        if stun_ip:
+            break
     stun_matches_egress = bool(stun_ip and egress_ip and stun_ip == egress_ip)
     if expected_vps_ip:
         egress_ok = egress_ip == expected_vps_ip
