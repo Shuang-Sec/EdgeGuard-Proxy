@@ -29,7 +29,8 @@ Full methodology and data tables are documented in [docs/BENCHMARKS.md](docs/BEN
 - **30+ Hours Continuous Stability**: Zero restarts, zero deadlocks, zero DNS timeouts across evening peak hours; `2.3 GB+` transferred smoothly on `< 35 MB` server RAM (`Hysteria 2` + `Xray`).
 - **28s Simulated UDP Blackhole Chaos Test**: Automatic failover from Hysteria 2 to `VLESS-TCP443` in **`12.2 s`** and automatic recovery back to Hysteria 2 in **`20.9 s`**, with invariant exit IPv4 throughout.
 - **20% Raw Cross-Border Loss Survival**: Maintained stable connectivity and `9.0 Mbps` sustained throughput over Hysteria 2 Brutal while raw direct TCP handshakes stalled for `1.9–6.5 s`.
-- **Zero-Leak AI Audit**: **`161/161`** live third-party CSP domains extracted from major AI platforms + 59 curated anti-fraud/unknown canary domains resolved 100% via FakeIP; **`40/40`** interleaved random-subdomain DNS tests showed `0` local ISP DNS leaks; literal IPv6 blocked in `0 ms`; UDP STUN reflected the exact VPS IPv4 on both transports.
+- **Zero-Leak AI Audit**: **`161/161`** live third-party CSP domains extracted from major AI platforms + 59 curated anti-fraud/unknown canary domains resolved 100% via FakeIP; **`40/40`** interleaved random-subdomain DNS tests showed `0` local ISP DNS leaks; literal IPv6 blocked in `0 ms`; UDP STUN reflected the exact VPS IPv4 across Hysteria 2, VLESS-WS, and all 3 Xray XHTTP modes (`12/12` pass).
+- **Live ARM64 XHTTP & Hardened `systemd` Monitor Verification**: `xhttp:stream-one` completed 10-way concurrent HTTPS in **`2.54 s`** (vs `3.62 s` on WS), achieved **`+33%`** controlled throughput over WS with strict `HTTP 404` anti-probe on both path and subpaths, and `edgeguard-monitor.service` passed full alert/cooldown/recovery testing under `ProtectSystem=strict` with zero PII leakage across Webhook, Telegram, and Feishu HMAC-SHA256.
 
 ---
 

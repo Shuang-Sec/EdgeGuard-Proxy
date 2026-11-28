@@ -65,35 +65,17 @@ ALERT_WEBHOOK_URL=https://hooks.example.com/edgeguard
 ALERT_WEBHOOK_BEARER_TOKEN=<OPTIONAL_BEARER_TOKEN>
 ```
 
-### 3. 本地试跑演练（不修改状态、不实际发网）
-你可以先构造一份模拟故障 JSON 验证脱敏载荷与渠道配置：
+### 3. 一键渠道连通性自检与本地试跑演练
+配置完 `/etc/edgeguard-monitor/alert.env` 后，可直接发送一条**不触碰 `state.json` 冷却状态**的脱敏测试通知，验证 Webhook / Telegram / 飞书签名连通性：
 ```bash
-cat > /tmp/mock-degraded.json <<'EOF'
-{
-  "services": {
-    "caddy": {"status": "active", "ram_mb": 14.0},
-    "hysteria2": {"status": "active", "ram_mb": 24.5},
-    "xray-fallback": {"status": "active", "ram_mb": 8.4},
-    "hysteria2-firewall": {"status": "active"},
-    "sync-caddy-hysteria2-cert.timer": {"status": "active"}
-  },
-  "fallback_transport": "ws",
-  "tls_cert_days_remaining": 11,
-  "xray_errors_in_window": 0,
-  "kernel_udp_rcvbuf_errors": 0,
-  "masquerade_root_http": "200",
-  "real_fallback_sessions_in_window": 14,
-  "healthy": true
-}
-EOF
+# 先预览脱敏载荷（不实际发网）
+sudo python3 /usr/local/sbin/edgeguard-alert-monitor.py --test-alert --dry-run
 
-sudo python3 /usr/local/sbin/edgeguard-alert-monitor.py \
-  --env-file /etc/edgeguard-monitor/alert.env \
-  --input-json /tmp/mock-degraded.json \
-  --dry-run
-
-rm -f /tmp/mock-degraded.json
+# 正式向已配置渠道发送 [EdgeGuard-Proxy TEST] 自检通知（不影响真实故障冷却状态）
+sudo python3 /usr/local/sbin/edgeguard-alert-monitor.py --test-alert
 ```
+
+如需模拟具体阈值触发（例如证书 11 天到期 + 14 次兜底接管），也可用 `--input-json ... --dry-run` 试跑；定时器单元已默认启用 `ProtectSystem=strict`、`PrivateDevices=true`、`ProtectHome=true`、`PrivateTmp=true`、`NoNewPrivileges=true` 等 `systemd` 强沙箱隔离（已在 Ubuntu 24.04 ARM64 实机验证通过）。
 
 查看定时器运行记录：
 ```bash

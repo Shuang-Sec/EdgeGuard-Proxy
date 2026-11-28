@@ -791,7 +791,9 @@ def main() -> int:
     print(qr_art)
     print()
     print(f"  One-time URL : {server.url}")
-    print("  Waiting for device to scan & download (Ctrl+C to destroy immediately)...")
+    if os.name == "nt":
+        print("  Firewall tip : Ensure Wi-Fi network profile is set to Private if your phone cannot reach the LAN URL.")
+    print("  Waiting for device to scan & download (Ctrl+C to destroy immediately)...", flush=True)
 
     try:
         server.serve()

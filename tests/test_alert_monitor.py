@@ -285,6 +285,81 @@ class TestAlertMonitor(unittest.TestCase):
             self.assertEqual(proc.returncode, 0)
             self.assertFalse(st_p.exists(), "Zero-channel run must not lock out cooldown state")
 
+    def test_synthetic_test_alert_cli_preserves_state_and_redacts_pii(self):
+        received = []
+
+        class CaptureHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                received.append({"path": self.path, "body": body})
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true,"code":0}')
+
+        srv = HTTPServer(("127.0.0.1", 0), CaptureHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                env_p = Path(tmp) / "alert.env"
+                st_p = Path(tmp) / "state.json"
+                env_p.write_text(
+                    f"NODE_LABEL=node-203.0.113.99\n"
+                    f"ALERT_WEBHOOK_URL=http://127.0.0.1:{port}/webhook\n"
+                    f"ALERT_FEISHU_WEBHOOK_URL=http://127.0.0.1:{port}/feishu\n",
+                    encoding="utf-8",
+                )
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "scripts/alert-monitor.py"),
+                        "--env-file",
+                        str(env_p),
+                        "--state-file",
+                        str(st_p),
+                        "--test-alert",
+                        "--allow-http",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertFalse(st_p.exists(), "--test-alert must not create or mutate cooldown state.json")
+                self.assertEqual(len(received), 2)
+                self.assertEqual(received[0]["body"]["event"], "test")
+                self.assertEqual(received[0]["body"]["severity"], "info")
+                self.assertNotIn("203.0.113.99", json.dumps(received))
+                self.assertIn("[EdgeGuard-Proxy TEST]", received[1]["body"]["content"]["text"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_systemd_unit_hardening_and_healthcheck_error_filter(self):
+        unit_txt = (ROOT / "server/monitoring/edgeguard-monitor.service").read_text(encoding="utf-8")
+        for directive in (
+            "StateDirectory=edgeguard-monitor",
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "ProtectHome=true",
+            "PrivateTmp=true",
+            "PrivateDevices=true",
+            "ProtectKernelModules=true",
+            "ProtectKernelLogs=true",
+            "ProtectControlGroups=true",
+            "LockPersonality=true",
+        ):
+            self.assertIn(directive, unit_txt)
+
+        hc_txt = (ROOT / "scripts/healthcheck-server.sh").read_text(encoding="utf-8")
+        self.assertIn(r"/\[(Error|Fatal)\]/ || /Failed to start/", hc_txt)
+        self.assertIn('"fallback_mode"', hc_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

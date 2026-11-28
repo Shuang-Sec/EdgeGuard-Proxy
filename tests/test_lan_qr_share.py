@@ -1,4 +1,8 @@
 import importlib.util
+import os
+import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -307,6 +311,62 @@ class TestLanQrShare(unittest.TestCase):
             self.assertTrue(srv.expired)
             self.assertEqual(srv.served_count, 0)
             self.assertLess(elapsed, 4.0)
+
+    def test_cli_flushes_stdout_immediately_when_piped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "clashmi-ios.yaml"
+            body = b"mode: rule\nproxies: []\n"
+            profile.write_bytes(body)
+
+            env = dict(os.environ)
+            env.pop("PYTHONUNBUFFERED", None)
+            env["PYTHONIOENCODING"] = "utf-8"
+
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/lan-qr-share.py"),
+                    "--file",
+                    str(profile),
+                    "--bind",
+                    "127.0.0.1",
+                    "--allow-loopback",
+                    "--timeout",
+                    "15",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=env,
+            )
+            try:
+                one_time_url = ""
+                assert proc.stdout is not None
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 5.0:
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    m = re.search(r"One-time URL\s*:\s*(http://127\.0\.0\.1:\d+/\S+)", line)
+                    if m:
+                        one_time_url = m.group(1)
+                        break
+                self.assertTrue(one_time_url, "CLI must flush QR & One-time URL immediately without PYTHONUNBUFFERED")
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(one_time_url, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), body)
+                rc = proc.wait(timeout=5)
+                self.assertEqual(rc, 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
 
 
 if __name__ == "__main__":

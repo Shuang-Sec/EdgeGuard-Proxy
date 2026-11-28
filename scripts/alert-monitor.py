@@ -190,6 +190,8 @@ def build_sanitized_payload(
 
     if event_type == "recovery":
         severity = "ok"
+    elif event_type == "test":
+        severity = "info"
     elif any(a["severity"] == "critical" for a in alerts):
         severity = "critical"
     else:
@@ -242,6 +244,11 @@ def format_human_message(payload: dict[str, Any]) -> str:
     if event == "recovery":
         header = f"[EdgeGuard-Proxy RECOVERED] node={node}"
         body_lines = ["All monitored services and thresholds have returned to HEALTHY."]
+    elif event == "test":
+        header = f"[EdgeGuard-Proxy TEST] node={node}"
+        body_lines = [f"- [{a['severity'].upper()}] {a['message']}" for a in payload["alerts"]] or [
+            "Synthetic connectivity self-test notification (cooldown state unchanged)."
+        ]
     else:
         header = f"[EdgeGuard-Proxy {sev}] node={node}"
         body_lines = [f"- [{a['severity'].upper()}] {a['message']}" for a in payload["alerts"]]
@@ -455,6 +462,7 @@ def main() -> int:
         help="Command producing healthcheck JSON output",
     )
     parser.add_argument("--state-file", default="", help="Optional state file for cooldown/deduplication")
+    parser.add_argument("--test-alert", action="store_true", help="Send a synthetic zero-PII test alert without modifying cooldown state")
     parser.add_argument("--dry-run", action="store_true", help="Evaluate and print sanitized payload without sending")
     parser.add_argument("--allow-http", action="store_true", help="Allow http:// webhook URLs (testing only)")
     args = parser.parse_args()
@@ -479,13 +487,60 @@ def main() -> int:
         if key in os.environ and os.environ[key]:
             cfg[key] = os.environ[key]
 
+    node_label = cfg.get("NODE_LABEL") or "edgeguard-node-1"
+
+    if args.test_alert:
+        synthetic_report = {
+            "services": {
+                "caddy": {"status": "active", "ram_mb": 0.0},
+                "hysteria2": {"status": "active", "ram_mb": 0.0},
+                "xray-fallback": {"status": "active", "ram_mb": 0.0},
+                "hysteria2-firewall": {"status": "active"},
+                "sync-caddy-hysteria2-cert.timer": {"status": "active"},
+            },
+            "fallback_transport": "ws",
+            "tls_cert_days_remaining": 60,
+            "xray_errors_in_window": 0,
+            "kernel_udp_rcvbuf_errors": 0,
+            "masquerade_root_http": "200",
+            "real_fallback_sessions_in_window": 0,
+            "healthy": True,
+        }
+        test_alerts = [
+            {
+                "code": "SYNTHETIC_SELF_TEST",
+                "severity": "info",
+                "message": "Synthetic channel connectivity check (zero-PII payload; cooldown state untouched).",
+            }
+        ]
+        payload = build_sanitized_payload(
+            node_label=node_label,
+            report=synthetic_report,
+            alerts=test_alerts,
+            event_type="test",
+        )
+        human_msg = format_human_message(payload)
+        if args.dry_run:
+            print("=== DRY-RUN SANITIZED PAYLOAD ===")
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            print("=== DRY-RUN HUMAN MESSAGE ===")
+            print(human_msg)
+        sent, errors = dispatch_notifications(
+            cfg=cfg,
+            payload=payload,
+            human_msg=human_msg,
+            allow_http=args.allow_http,
+            dry_run=args.dry_run,
+        )
+        print(f"[edgeguard-monitor] action=test alerts=1 sent={sent or ['none']} errors={errors or ['none']}")
+        return 1 if errors else 0
+
     report = load_health_report(args.input_json or None, args.healthcheck_cmd)
     cert_thresh = int(cfg.get("ALERT_CERT_DAYS_THRESHOLD") or 15)
     fb_thresh = int(cfg.get("ALERT_FALLBACK_24H_THRESHOLD") or 10)
     xray_err_thresh = int(cfg.get("ALERT_XRAY_ERRORS_THRESHOLD") or 5)
     cooldown_sec = int(cfg.get("ALERT_COOLDOWN_MINUTES") or 360) * 60
     notify_recovery = (cfg.get("ALERT_NOTIFY_RECOVERY") or "true").lower() in ("1", "true", "yes")
-    node_label = cfg.get("NODE_LABEL") or "edgeguard-node-1"
 
     alerts = evaluate_alerts(
         report,

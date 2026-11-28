@@ -69,7 +69,8 @@ flowchart LR
 | **16MB UDP 缓冲调优** | `rmem_max` / `wmem_max` 从 4MB 提升至 16MB 后压测 200MB+ | 服务端内核 `receive buffer errors` 由 3 分钟 612 次降至 **0** |
 | **AI 线上真实 CSP 全域审计** | 实时抓取主流 AI 站点响应头 `Content-Security-Policy` 第三方域名 | **`161/161`**（129 + 32）+ 59 个专项风控/未知域 **100% FakeIP 远端解析（0 漏流）** |
 | **随机子域 DNS 防泄露** | 国内查询与 32-hex 随机子域 `edns.ip-api.com` 穿插实测 | 累计 **`40/40`** 均返回海外远端 DNS（**0 中国 ISP DNS 泄露**） |
-| **IPv6 & WebRTC STUN 防泄露** | 在分配有公网 IPv6 的双栈 Wi-Fi 下测试 `AAAA`、字面量 IPv6 与双通道 STUN | `AAAA` 全阻断、**字面量 IPv6 `0 ms` 拦截**；Hy2 与 VLESS 两条通道 STUN 均反射同一 VPS IPv4 |
+| **IPv6 & WebRTC STUN 防泄露** | 在分配有公网 IPv6 的双栈 Wi-Fi 下测试 `AAAA`、字面量 IPv6 与双通道 STUN | `AAAA` 全阻断、**字面量 IPv6 `0 ms` 拦截**；Hy2、VLESS-WS 与 XHTTP 全模式 STUN 均 100% 反射同一 VPS IPv4 |
+| **XHTTP 实机数据面 & 强沙箱监控** | ARM64 VPS + Windows Mihomo 实测 XHTTP 3 模式与 `ProtectSystem=strict` `systemd` 告警 | `xhttp:stream-one` 10 并发 `2.54 s`（快于 WS `3.62 s`）、5MB 控制变量下载 `+33%`、子路径全 `404`；3 通道脱敏告警 0 泄露 |
 
 ---
 
@@ -99,7 +100,7 @@ EdgeGuard-Proxy/
 │   ├── audit-sanitization.py                  # 开源脱敏门禁扫描器（拦截真实 IP/UUID/密钥/本地路径/个人邮箱）
 │   ├── install-git-hooks.sh                   # 一键安装本地 Git pre-commit 防泄露钩子
 │   └── windows-expand-dynamic-ports.ps1       # Windows IPv4 动态端口池扩充脚本（16,384 -> 49,152）
-├── tests/                                     # 单元测试与架构安全不变量自动化回归套件（35 项全量覆盖）
+├── tests/                                     # 单元测试与架构安全不变量自动化回归套件（38 项全量覆盖）
 └── docs/
     ├── ARCHITECTURE.md                        # 核心架构原理、8 层防泄露规则与防 DNS 循环死锁解析
     ├── DEPLOYMENT.md                          # 从零部署全流程（VPS、5 端客户端、局域网扫码导入）

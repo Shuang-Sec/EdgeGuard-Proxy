@@ -159,9 +159,115 @@ jobs:
           chmod +x /tmp/caddy
           sudo mkdir -p /var/log/caddy /var/www/edgeguard-masq
           sudo chmod 0777 /var/log/caddy
+          diff -u .tmp-ci-games/server/caddy/Caddyfile <(/tmp/caddy fmt .tmp-ci-games/server/caddy/Caddyfile)
+          diff -u .tmp-ci-xhttp/server/caddy/Caddyfile <(/tmp/caddy fmt .tmp-ci-xhttp/server/caddy/Caddyfile)
           /tmp/caddy validate --config .tmp-ci-games/server/caddy/Caddyfile --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-games/server/caddy/edgeguard-site-snippet.caddy --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-xhttp/server/caddy/Caddyfile --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-xhttp/server/caddy/edgeguard-site-snippet.caddy --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-xhttp-pu/server/caddy/Caddyfile --adapter caddyfile
           /tmp/caddy validate --config .tmp-ci-xhttp-auto/server/caddy/Caddyfile --adapter caddyfile
+
+      - name: Live loopback 3-core data-plane integration test (Mihomo -> Caddy TLS/h2c -> Xray XHTTP)
+        run: |
+          set -euo pipefail
+          TDIR="$(mktemp -d)"
+          trap 'kill $(cat "${TDIR}/xray.pid" 2>/dev/null || true) $(cat "${TDIR}/caddy.pid" 2>/dev/null || true) $(cat "${TDIR}/mihomo.pid" 2>/dev/null || true) 2>/dev/null || true; rm -rf "${TDIR}"' EXIT
+          mkdir -p "${TDIR}/www" "${TDIR}/mihomo"
+          echo "<!doctype html><html><body>EdgeGuard CI Masquerade</body></html>" > "${TDIR}/www/index.html"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+            -keyout "${TDIR}/cert.key" -out "${TDIR}/cert.crt" -days 1 \
+            -subj "/CN=proxy.example.com" -addext "subjectAltName=DNS:proxy.example.com" 2>/dev/null
+
+          cp .tmp-ci-xhttp/server/xray/config.json "${TDIR}/xray.json"
+          cat > "${TDIR}/Caddyfile" <<EOF
+          {
+          	admin off
+          	auto_https off
+          	log {
+          		level WARN
+          	}
+          }
+          https://proxy.example.com:29443 {
+          	bind 127.0.0.1
+          	tls ${TDIR}/cert.crt ${TDIR}/cert.key
+          	@vless_xhttp {
+          		path /edge-sync-example-path /edge-sync-example-path/*
+          		method POST
+          	}
+          	handle @vless_xhttp {
+          		reverse_proxy h2c://127.0.0.1:28443 {
+          			flush_interval -1
+          			header_up -X-Forwarded-For
+          		}
+          	}
+          	handle {
+          		root * ${TDIR}/www
+          		file_server
+          	}
+          }
+          EOF
+
+          cat > "${TDIR}/mihomo.yaml" <<EOF
+          mixed-port: 17899
+          allow-lan: false
+          mode: rule
+          log-level: warning
+          ipv6: false
+          tun:
+            enable: false
+          proxies:
+          - name: Fallback-VLESS-TCP443
+            type: vless
+            server: 127.0.0.1
+            port: 29443
+            uuid: 11111111-2222-3333-4444-555555555555
+            tls: true
+            servername: proxy.example.com
+            skip-cert-verify: true
+            client-fingerprint: chrome
+            alpn:
+            - h2
+            udp: true
+            network: xhttp
+            xhttp-opts:
+              path: /edge-sync-example-path
+              host: proxy.example.com
+              mode: stream-one
+              x-padding-bytes: "100-1000"
+          rules:
+          - MATCH,Fallback-VLESS-TCP443
+          EOF
+
+          XRAY_LOCATION_ASSET=/tmp/xray-bin /tmp/xray-bin/xray run -config "${TDIR}/xray.json" > "${TDIR}/xray.log" 2>&1 &
+          echo $! > "${TDIR}/xray.pid"
+          /tmp/caddy run --config "${TDIR}/Caddyfile" --adapter caddyfile > "${TDIR}/caddy.log" 2>&1 &
+          echo $! > "${TDIR}/caddy.pid"
+          /tmp/mihomo -d "${TDIR}/mihomo" -f "${TDIR}/mihomo.yaml" > "${TDIR}/mihomo.log" 2>&1 &
+          echo $! > "${TDIR}/mihomo.pid"
+
+          for _ in $(seq 1 30); do
+            if ss -tln | grep -q ':17899 ' && ss -tln | grep -q ':29443 ' && ss -tln | grep -q ':28443 '; then
+              break
+            fi
+            sleep 0.2
+          done
+
+          # 1) Anti-probe masquerade checks (root -> 200, plain GET hidden path -> 404)
+          ROOT_CODE="$(curl -ksS --resolve proxy.example.com:29443:127.0.0.1 -o /dev/null -w '%{http_code}' https://proxy.example.com:29443/)"
+          PROBE_CODE="$(curl -ksS --resolve proxy.example.com:29443:127.0.0.1 -o /dev/null -w '%{http_code}' https://proxy.example.com:29443/edge-sync-example-path)"
+          echo "CI Masquerade Probe: GET / -> ${ROOT_CODE}, GET path -> ${PROBE_CODE}"
+          test "${ROOT_CODE}" = "200"
+          test "${PROBE_CODE}" = "404"
+
+          # 2) Live data-plane relay through Mihomo -> Caddy HTTP/2 -> h2c -> Xray XHTTP -> Internet
+          RELAY_CODE="$(curl -fsS --max-time 15 --proxy http://127.0.0.1:17899 -o /dev/null -w '%{http_code}' https://www.gstatic.com/generate_204)"
+          echo "CI Live XHTTP Relay: https://www.gstatic.com/generate_204 -> HTTP ${RELAY_CODE}"
+          test "${RELAY_CODE}" = "204"
+
+          # 3) Live SSRF private-IP block verification (Xray routing blackholes 127.0.0.1)
+          if curl -fsS --max-time 5 --proxy http://127.0.0.1:17899 http://127.0.0.1:29443/ >/dev/null 2>&1; then
+            echo "ERROR: SSRF private IP request was NOT blocked by Xray!" >&2
+            exit 1
+          fi
+          echo "CI Live SSRF Private-IP Block: PASS"

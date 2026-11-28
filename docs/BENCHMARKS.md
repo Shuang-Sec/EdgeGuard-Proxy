@@ -68,3 +68,16 @@
 | **全局模式抗死锁压测** | 切换 `mode: global` + `ipconfig /flushdns` 验证内外网与自建域直连 | 全部瞬通，彻底免疫循环死锁 | **PASS** |
 | **冷重启配置持久化** | 完整退出客户端 → 清空 DNS → 冷启复测 | `verge-mihomo -t` 零警告通过，**`23/23`** 关键配置项完整保留 | **PASS** |
 | **国产高频应用 & 游戏直连** | 微信 4.0、QQNT、WeGame、三角洲行动、ACE 反作弊、UU 远程实时抓流 | **100% 精准命中 `ProcessName -> DIRECT` 与真 IP 解析**，不挤占跨洋隧道 | **PASS** |
+
+---
+
+## 6. v2.0+ 工程扩展全链路实机验证（ARM64 VPS + Windows 11）
+
+除上述生产基线外，v2.0+ 新增的全部工程能力均已在真实 ARM64 Ubuntu 24.04 VPS 与 Windows 11 宿主机（开启 Clash Verge TUN 与 VMware 多虚拟网卡）上完成隔离实机验证：
+
+| 验证模块 | 实机测试方法 | 实测结果 | 结论 |
+| :--- | :--- | :--- | :--- |
+| **Xray XHTTP 全模式数据面** | Windows `Mihomo v1.19.33` → `Caddy v2.11.9`（TLS 1.3 `h2` → `h2c://`）→ `Xray v26.11.9`（ARM64）实测 `stream-one` / `packet-up` / `auto` 与 `ws` 同条件对比 | `stream-one` 10 并发 **`2.54 s`**（优于 WS `3.62 s`）、5MB 控制变量下载 **`+33%`**（`auto` `+85%`）、`GET /` → `200` 且 `GET <path>` / 子路径均返回 **`404`**、UDP STUN **12/12（4 模式×3 次）100% 返回同一 VPS IPv4**、0 错误日志 | **PASS** |
+| **`systemd` 强沙箱监控告警** | 在 ARM64 Ubuntu 24.04 上以 `ProtectSystem=strict` + `PrivateDevices=true` + `ProtectHome=true` + `PrivateTmp=true` + `NoNewPrivileges=true` 跑完健康→故障→冷却抑制→恢复 4 周期 | 4 周期全绿，`state.json` 严格 `0600`；Webhook（Bearer 鉴权）、Telegram、飞书（HMAC-SHA256 签名验真）全部送达；故意注入伪造 IP/邮箱/UUID 后 6 条实收载荷 **0 隐私泄露** | **PASS** |
+| **离线局域网阅后即焚扫码** | Windows 11 开启 Clash Verge TUN（`198.18.0.1`）+ VMware VMnet1/8（`.1`）环境下启动 `lan-qr-share.py` | 自动优选物理 Wi-Fi IPv4、错令牌 `404`、HEAD 探活 `200` 不耗配额、真实局域网 GET 返回完整 9,700B YAML 后立刻自毁、GBK（`cp936`）控制台自动切换 ASCII 二维码零崩溃 | **PASS** |
+| **交互向导与线上独立规则集** | 实测 `init-wizard.py`（WS+游戏 / XHTTP 双路径）并用真实 `verge-mihomo` 实时订阅拉取 GitHub 线上 5 份 `rulesets/*.yaml` | 5 端配置全过 `verge-mihomo -t`；5 份远端规则集 `< 1s` 拉取加载成功（规则数 `22 / 55 / 77 / 9 / 40` 精确一致，0 错误） | **PASS** |

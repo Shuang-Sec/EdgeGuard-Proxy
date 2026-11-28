@@ -104,12 +104,13 @@ PYEOF
   fi
 fi
 
-XRAY_ERRS="$(journalctl -u xray-fallback --since "${HOURS} hours ago" --no-pager 2>/dev/null | awk '/xray\[/ && !/Xray [0-9]+\.[0-9]+/ && !/A unified platform for anti-censorship/ {c++} END {print c+0}')"
+XRAY_ERRS="$(journalctl -u xray-fallback --since "${HOURS} hours ago" --no-pager 2>/dev/null | awk '/xray\[/ && (/\[(Error|Fatal)\]/ || /Failed to start/) {c++} END {print c+0}')"
 UDP_RCVBUF_ERRS="$(nstat -az UdpRcvbufErrors 2>/dev/null | awk '/UdpRcvbufErrors/{print $2}' || echo 0)"
 [[ -z "${UDP_RCVBUF_ERRS}" ]] && UDP_RCVBUF_ERRS="0"
 NAT_HOPS="$(iptables -t nat -L PREROUTING -v -n 2>/dev/null | awk '/REDIRECT.*udp/{sum+=$1} END{print sum+0}')"
 
 FALLBACK_TRANSPORT="unknown"
+FALLBACK_MODE="unknown"
 FALLBACK_PATH=""
 if [[ -r /usr/local/etc/xray/config.json ]]; then
   XRAY_META="$(python3 - <<'PYEOF' 2>/dev/null || true
@@ -117,16 +118,20 @@ import json
 cfg = json.load(open('/usr/local/etc/xray/config.json', encoding='utf-8'))
 ss = cfg['inbounds'][0].get('streamSettings', {})
 net = ss.get('network', 'unknown')
+mode = net
 path = ''
 if net == 'ws':
     path = ss.get('wsSettings', {}).get('path', '')
+    mode = 'ws'
 elif net == 'xhttp':
-    path = ss.get('xhttpSettings', {}).get('path', '')
-print(f"{net}\t{path}")
+    xs = ss.get('xhttpSettings', {})
+    path = xs.get('path', '')
+    mode = xs.get('mode', 'auto')
+print(f"{net}\t{mode}\t{path}")
 PYEOF
 )"
   if [[ -n "${XRAY_META}" ]]; then
-    IFS=$'\t' read -r FALLBACK_TRANSPORT FALLBACK_PATH <<< "${XRAY_META}"
+    IFS=$'\t' read -r FALLBACK_TRANSPORT FALLBACK_MODE FALLBACK_PATH <<< "${XRAY_META}"
   fi
 fi
 
@@ -146,7 +151,7 @@ if [[ -n "${DOMAIN}" ]]; then
     if [[ -r /var/log/caddy/access.log ]]; then
       FALLBACK_TAKES="$(python3 - "${FALLBACK_PATH}" "${HOURS}" <<'PYEOF'
 import json, sys, time
-fb_path, hours = sys.argv[1], int(sys.argv[2])
+fb_path, hours = sys.argv[1].rstrip("/"), int(sys.argv[2])
 cutoff = time.time() - hours * 3600
 hits = 0
 with open("/var/log/caddy/access.log", "r", encoding="utf-8", errors="ignore") as f:
@@ -156,6 +161,9 @@ with open("/var/log/caddy/access.log", "r", encoding="utf-8", errors="ignore") a
         try:
             d = json.loads(line)
         except Exception:
+            continue
+        req_uri = str(d.get("request", {}).get("uri", ""))
+        if not (req_uri == fb_path or req_uri.startswith(fb_path + "/") or req_uri.startswith(fb_path + "?")):
             continue
         if float(d.get("ts", 0)) < cutoff:
             continue
@@ -172,7 +180,7 @@ if [[ "${JSON_MODE}" -eq 1 ]]; then
   python3 - "${ST_CADDY}" "${ST_HY2}" "${ST_XRAY}" "${ST_FW}" "${ST_TIMER}" \
     "${MEM_CADDY}" "${MEM_HY2}" "${MEM_XRAY}" "${RMEM_MAX}" "${WMEM_MAX}" "${TCP_CC}" \
     "${CERT_DAYS}" "${XRAY_ERRS}" "${UDP_RCVBUF_ERRS}" "${NAT_HOPS}" \
-    "${ROOT_HTTP}" "${WS_PLAIN_HTTP}" "${FALLBACK_TAKES}" "${FAILURES}" "${FALLBACK_TRANSPORT}" <<'PYEOF'
+    "${ROOT_HTTP}" "${WS_PLAIN_HTTP}" "${FALLBACK_TAKES}" "${FAILURES}" "${FALLBACK_TRANSPORT}" "${FALLBACK_MODE}" <<'PYEOF'
 import json, sys
 a = sys.argv[1:]
 print(json.dumps({
@@ -185,6 +193,7 @@ print(json.dumps({
     },
     "sysctl": {"rmem_max": int(a[8]), "wmem_max": int(a[9]), "tcp_congestion_control": a[10]},
     "fallback_transport": a[19],
+    "fallback_mode": a[20],
     "tls_cert_days_remaining": int(a[11]),
     "xray_errors_in_window": int(a[12]),
     "kernel_udp_rcvbuf_errors": int(a[13]),
@@ -199,7 +208,7 @@ else
   echo "=== EdgeGuard-Proxy Server Healthcheck ==="
   printf "  %-32s : %-8s (RAM=%s MB)\n" "caddy" "${ST_CADDY}" "${MEM_CADDY}"
   printf "  %-32s : %-8s (RAM=%s MB)\n" "hysteria2" "${ST_HY2}" "${MEM_HY2}"
-  printf "  %-32s : %-8s (RAM=%s MB, transport=%s)\n" "xray-fallback" "${ST_XRAY}" "${MEM_XRAY}" "${FALLBACK_TRANSPORT}"
+  printf "  %-32s : %-8s (RAM=%s MB, transport=%s/%s)\n" "xray-fallback" "${ST_XRAY}" "${MEM_XRAY}" "${FALLBACK_TRANSPORT}" "${FALLBACK_MODE}"
   printf "  %-32s : %-8s\n" "hysteria2-firewall" "${ST_FW}"
   printf "  %-32s : %-8s\n" "sync-caddy-hysteria2-cert.timer" "${ST_TIMER}"
   echo "  Sysctl           : rmem_max=${RMEM_MAX}, wmem_max=${WMEM_MAX}, tcp_cc=${TCP_CC}"

@@ -13,6 +13,7 @@ DIST_DIR="./dist/server"
 DRY_RUN=0
 SKIP_CADDY_INSTALL=0
 WITH_MONITORING=0
+UPGRADE_BINARIES=0
 
 usage() {
   cat <<'EOF'
@@ -23,8 +24,33 @@ Options:
   --dry-run              Validate dist files and print planned actions without modifying the host
   --skip-caddy-install   Assume Caddy is already installed
   --with-monitoring      Also install optional edgeguard-monitor.timer (Webhook/Telegram/Feishu alerts)
+  --upgrade-binaries     Force-reinstall latest official Hysteria 2 & Xray-core (SHA-256 verified)
   -h, --help             Show this help message
 EOF
+}
+
+resolve_github_latest_tag() {
+  local repo="$1"
+  local effective tag
+  # Prefer HTTP redirect lookup on /releases/latest to avoid unauthenticated GitHub REST API 403 rate limits.
+  effective="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest" 2>/dev/null || true)"
+  if [[ "${effective}" == *"/releases/tag/"* ]]; then
+    tag="${effective##*/releases/tag/}"
+    tag="${tag%%[\?#]*}"
+    if [[ -n "${tag}" ]]; then
+      printf "%s" "${tag}"
+      return 0
+    fi
+  fi
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/${repo}/releases/latest" \
+      | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])"
+  else
+    curl -fsSL -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/${repo}/releases/latest" \
+      | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])"
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -43,6 +69,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-monitoring)
       WITH_MONITORING=1
+      shift
+      ;;
+    --upgrade-binaries)
+      UPGRADE_BINARIES=1
       shift
       ;;
     -h|--help)
@@ -111,7 +141,7 @@ esac
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "[DRY-RUN] Verified all ${#REQUIRED_FILES[@]} rendered files under ${DIST_DIR}."
-  echo "[DRY-RUN] Detected architecture: ${ARCH} (Hysteria2=${HY2_ARCH}, Xray=${XRAY_ASSET}, monitoring=${WITH_MONITORING})."
+  echo "[DRY-RUN] Detected architecture: ${ARCH} (Hysteria2=${HY2_ARCH}, Xray=${XRAY_ASSET}, monitoring=${WITH_MONITORING}, upgrade_binaries=${UPGRADE_BINARIES})."
   echo "[DRY-RUN] No host changes were made."
   exit 0
 fi
@@ -143,15 +173,15 @@ id -u hysteria >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr
 id -u xray >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin xray
 
 echo "[4/8] Installing Hysteria 2 (${HY2_ARCH}) & Xray-core (${XRAY_ASSET}) with SHA-256 verification..."
-if [[ ! -x /usr/local/bin/hysteria ]]; then
-  HY2_VER="$(curl -fsSL https://api.github.com/repos/apernet/hysteria/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")"
+if [[ ! -x /usr/local/bin/hysteria || "${UPGRADE_BINARIES}" -eq 1 ]]; then
+  HY2_VER="$(resolve_github_latest_tag "apernet/hysteria")"
   curl -fsSL "https://github.com/apernet/hysteria/releases/download/${HY2_VER}/hysteria-linux-${HY2_ARCH}" -o "${TMPDIR}/hysteria"
   install -m 0755 "${TMPDIR}/hysteria" /usr/local/bin/hysteria
 fi
 /usr/local/bin/hysteria version | head -n 2
 
-if [[ ! -x /usr/local/bin/xray ]]; then
-  XRAY_VER="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")"
+if [[ ! -x /usr/local/bin/xray || "${UPGRADE_BINARIES}" -eq 1 ]]; then
+  XRAY_VER="$(resolve_github_latest_tag "XTLS/Xray-core")"
   XRAY_BASE="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VER}"
   curl -fsSL "${XRAY_BASE}/${XRAY_ASSET}" -o "${TMPDIR}/xray.zip"
   curl -fsSL "${XRAY_BASE}/${XRAY_ASSET}.dgst" -o "${TMPDIR}/xray.zip.dgst"
