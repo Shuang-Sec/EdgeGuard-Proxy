@@ -1,5 +1,7 @@
 # 脱敏实测基准与全维度验收报告（Benchmarks）
 
+> 本页记录历史实验。维护者 VPS 最近一次只读核验见[运行实测记录](RUNTIME_EVIDENCE.md)；两类记录的采样口径不同。
+
 本报告汇总了 **EdgeGuard-Proxy** 在真实生产环境下从 v1 迭代至 v5.1 的全量实测数据。所有真实公网 IP、个人域名与区域标识均已按 RFC 5737 / RFC 2606 脱敏处理（文中 `203.0.113.10` 与 `proxy.example.com` 均代表测试用单台海外 ARM64 VPS）。
 
 ---
@@ -44,7 +46,7 @@
 [SUMMARY] switched_to_vless=True (ip=203.0.113.10) | recovered_to_hy2=True
 ```
 
-**核心结论**：黑洞注入后 **`12.2 s`** 自动切至 TCP 443 兜底，黑洞解除后 **`20.9 s`** 自动回切 Hysteria 2，**全过程外部出口 IP 保持 `203.0.113.10` 零漂移**。
+**本次结果**：黑洞注入后 **`12.2 s`** 自动切至 TCP 443，解除后 **`20.9 s`** 自动回切 Hysteria 2。成功返回的出口 IPv4 样本均为 `203.0.113.10`（脱敏）；探测超时时未获得出口样本。
 
 ---
 
@@ -65,7 +67,7 @@
 | **线上实时 CSP 全子域审计** | 实时抓取 `claude.ai`、`claude.com`、`platform.claude.com`、`chatgpt.com` `Content-Security-Policy` 全部第三方域 | **`161/161`**（`129 + 32`）全部返回 `198.18.x.x` FakeIP（**0 个落入直连或国内 DNS**） | **PASS** |
 | **穿插随机子域 DNS 防泄露** | 国内查询与 32-hex 随机子域 `edns.ip-api.com` 交替执行 | 累计 **`40/40`** 均返回海外远端 DNS，**0 次本地 ISP DNS 泄露** | **PASS** |
 | **双栈 Wi-Fi IPv6 零侧漏** | 物理网卡存在公网 IPv6 条件下测试 `AAAA` 解析 + `curl -6` 直连字面量 IPv6 | `AAAA` 全部阻断，**字面量 IPv6 连接 `0 ms` 阻断（`rc=7`）** | **PASS** |
-| **全局模式抗死锁压测** | 切换 `mode: global` + `ipconfig /flushdns` 验证内外网与自建域直连 | 全部瞬通，彻底免疫循环死锁 | **PASS** |
+| **全局模式抗死锁压测** | 切换 `mode: global` + `ipconfig /flushdns` 验证内外网与自建域直连 | 当次探测均可达，未观测到 DNS 自举循环死锁 | **PASS** |
 | **冷重启配置持久化** | 完整退出客户端 → 清空 DNS → 冷启复测 | `verge-mihomo -t` 零警告通过，**`23/23`** 关键配置项完整保留 | **PASS** |
 | **国产高频应用 & 游戏直连** | 微信 4.0、QQNT、WeGame、三角洲行动、ACE 反作弊、UU 远程实时抓流 | **100% 精准命中 `ProcessName -> DIRECT` 与真 IP 解析**，不挤占跨洋隧道 | **PASS** |
 
@@ -73,7 +75,7 @@
 
 ## 6. v2.0+ 工程扩展全链路实机验证（ARM64 VPS + Windows 11）
 
-除上述生产基线外，v2.0+ 新增的全部工程能力均已在真实 ARM64 Ubuntu 24.04 VPS 与 Windows 11 宿主机（开启 Clash Verge TUN 与 VMware 多虚拟网卡）上完成隔离实机验证：
+除上述生产基线外，下表记录在 ARM64 Ubuntu 24.04 VPS 与 Windows 11 宿主机（开启 Clash Verge TUN 与 VMware 多虚拟网卡）上验证过的扩展能力及各自的测试范围：
 
 | 验证模块 | 实机测试方法 | 实测结果 | 结论 |
 | :--- | :--- | :--- | :--- |

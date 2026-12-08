@@ -1,78 +1,140 @@
 # EdgeGuard-Proxy
 
-[![CI](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/VPS-Ubuntu%20%7C%20Debian%20(arm64%20%2F%20amd64)-informational)]()
-[![Client](https://img.shields.io/badge/Clients-Mihomo%20%2B%20Sing--box%20(5%20OS)-success)]()
-[![Upstream Watchdog](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/upstream-compat.yml/badge.svg)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/actions/workflows/upstream-compat.yml)
+**Two proxy paths on one VPS: Hysteria 2 over UDP and VLESS behind Caddy on TCP 443.**
 
-[中文](README.md) | [English](README.en.md)
+[![Latest release](https://img.shields.io/github/v/release/Shuang-Sec/EdgeGuard-Proxy)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases)
+[![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **A battle-tested personal proxy architecture & dual-core (`Mihomo` + `Sing-box`) cross-platform engineering suite featuring dual-protocol auto-failover (`Hysteria 2` + `WS`/`XHTTP`), optional multi-node AI exit-IP pinning, Brutal auto-tuning, offline local diagnostics, and bare-metal / Docker / Ansible deployment.**
+[中文](README.md) · English · [Quick start](#quick-start) · [Field results](#field-results) · [Documentation](#documentation)
 
-**EdgeGuard-Proxy** is purpose-built for **individual self-hosted personal deployments** on a single VPS (or an optional primary + backup multi-region pair) with `< 35 MB` combined proxy RAM footprint:
+EdgeGuard-Proxy provides configuration templates and tools for self-hosting a personal proxy. If the UDP path becomes unavailable while TCP 443 is still reachable, the client can switch to the other path on the same VPS. If both services share a single public IPv4 egress address, that address stays the same when the client switches. Use one set of parameters to generate the server configuration and profiles for Mihomo and Sing-box.
 
-1. **ISP UDP Blackhole Resilience + Optional Multi-Node AI Exit Matrix**: Pairs **Hysteria 2** (QUIC + Brutal + 1,000-port UDP hopping) with **Xray VLESS behind Caddy on TCP 443** (`ws` default or optional `xhttp` HTTP/2 h2c, [docs/TRANSPORTS.md](docs/TRANSPORTS.md)). When an optional backup VPS is added in `.env` ([docs/MULTI_NODE.md](docs/MULTI_NODE.md)), **`AI` stays strictly pinned to the primary VPS's invariant exit IP** (preventing cross-region IP-jump fraud flags) while `PROXY` gets 4-path cross-node failover.
-2. **Immune to Circular DNS Bootstrap Deadlocks**: Pure IPv4 endpoints + strict SNI TLS verification + static `hosts` + IP-literal DoH (`223.5.5.5` / `1.12.12.12`) across both Mihomo and Sing-box.
-3. **8-Layer Zero-Leak AI/Anti-Fraud Routing + Standalone Rulesets**: Pins AI web apps plus 77 curated anti-fraud/CAPTCHA/fingerprinting/telemetry/billing domains above all domestic rules, fixes `GEOIP,CN,DIRECT,no-resolve`, blocks both `AAAA` DNS and literal IPv6 packets in `0 ms`, and locks WebRTC/STUN UDP traffic ([rulesets/README.md](rulesets/README.md)).
-4. **Dual-Core Client Suite (`Mihomo` + `Sing-box`) + Auto-Tuner + Offline Local Dashboard + Ephemeral LAN QR**:
-   - Generates configs for **Windows / macOS / Linux / Android / iOS (Mihomo)** AND **Sing-box `>= 1.12` / `v1.14+` desktop & mobile** ([client/sing-box/README.md](client/sing-box/README.md)).
-   - Automated Brutal bandwidth & jitter calibrator (`scripts/tune-brutal.py`), offline local 127.0.0.1 Web/TUI diagnostic dashboard (`scripts/edgeguard-dash.py`, auto-discovering Clash Verge Rev Named Pipe / Unix socket / Mihomo / Sing-box Clash API), and ephemeral 1-download/60s LAN QR sharing (`scripts/lan-qr-share.py`).
-5. **Bare-Metal / Docker / Ansible IaC + Hardened Monitoring + Weekly 5-Core Upstream Watchdog CI**:
-   - Supports `scripts/install-server.sh` (`--with-monitoring`, `--upgrade-binaries`), hardened read-only **Docker Compose** ([deploy/docker/README.md](deploy/docker/README.md)), and **Ansible Playbook** ([deploy/ansible/README.md](deploy/ansible/README.md)), backed by weekly live 5-core compatibility checks (`Mihomo`, `Sing-box`, `Xray-core`, `Caddy`, `Hysteria 2`).
+## Design and trade-offs
 
----
+~~~mermaid
+flowchart LR
+    App["Application traffic"] --> Rules["Mihomo / Sing-box<br/>TUN + DNS + routing"]
+    Rules -->|"LAN and other direct matches"| Direct["Local network"]
+    Rules -->|"Proxy traffic"| Select["Client path selection"]
+    subgraph VPS["One VPS"]
+        Hy2["Hysteria 2"]
+        Caddy["Caddy · TLS"]
+        Xray["Xray · VLESS · loopback listener"]
+        Exit["Public IPv4 egress"]
+        Caddy -->|"WebSocket / optional XHTTP"| Xray
+        Hy2 --> Exit
+        Xray --> Exit
+    end
+    Select -->|"UDP / QUIC"| Hy2
+    Select -->|"TCP 443"| Caddy
+~~~
 
-## Verified Real-World Highlights (Sanitized)
+| Situation | How EdgeGuard handles it | What to expect |
+| --- | --- | --- |
+| UDP is unreliable | The default pair is Hysteria 2 and VLESS over WebSocket. Mihomo's `Auto-Failover` checks both paths and prefers Hysteria 2 while it is healthy. | Switching time depends on probe results and network conditions. Active connections may drop and reconnect. |
+| Resolving the proxy hostname depends on the proxy itself | Clients connect to the VPS IPv4 address and still verify the TLS certificate against the hostname. Static host mappings, DNS settings, and TUN route exclusions address related routing loops. | After importing a desktop profile, apply the corresponding DNS and TUN settings as well. |
+| AI and general proxy traffic need different egress policies | AI-related rules take precedence over general domestic rules. The `AI` group defaults to the primary VPS and has no `DIRECT` option. With a backup VPS configured, `PROXY` can switch between servers automatically; `AI` switches servers only when you select the backup. | A different VPS may have a different egress IP. The policy applies to traffic matched by the current rules. |
 
-Full methodology and data tables are documented in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/POSTMORTEMS.md](docs/POSTMORTEMS.md):
+The two paths share the VPS and its upstream network. Add a separate backup VPS if you need to recover from a host outage. EdgeGuard-Proxy is intended for personal deployments; it does not include a multi-user dashboard or operate a hosted service. See the [architecture](docs/ARCHITECTURE.md), [multi-node guide](docs/MULTI_NODE.md), and [security model](docs/SECURITY.md).
 
-- **30+ Hours Continuous Stability**: Zero restarts, zero deadlocks, zero DNS timeouts across evening peak hours; `2.3 GB+` transferred smoothly on `< 35 MB` server RAM (`Hysteria 2` + `Xray`).
-- **28s Simulated UDP Blackhole Chaos Test**: Automatic failover from Hysteria 2 to `VLESS-TCP443` in **`12.2 s`** and automatic recovery back to Hysteria 2 in **`20.9 s`**, with invariant exit IPv4 throughout.
-- **20% Raw Cross-Border Loss Survival**: Maintained stable connectivity and `9.0 Mbps` sustained throughput over Hysteria 2 Brutal while raw direct TCP handshakes stalled for `1.9–6.5 s`.
-- **Zero-Leak AI Audit**: **`161/161`** live third-party CSP domains extracted from major AI platforms + 59 curated anti-fraud/unknown canary domains resolved 100% via FakeIP; **`40/40`** interleaved random-subdomain DNS tests showed `0` local ISP DNS leaks; literal IPv6 blocked in `0 ms`; UDP STUN reflected the exact VPS IPv4 across Hysteria 2, VLESS-WS, and all 3 Xray XHTTP modes (`12/12` pass).
-- **Live ARM64 XHTTP & Hardened `systemd` Monitor Verification**: `xhttp:stream-one` completed 10-way concurrent HTTPS in **`2.54 s`** (vs `3.62 s` on WS), achieved **`+33%`** controlled throughput over WS with strict `HTTP 404` anti-probe on both path and subpaths, and `edgeguard-monitor.service` passed full alert/cooldown/recovery testing under `ProtectSystem=strict` with zero PII leakage across Webhook, Telegram, and Feishu HMAC-SHA256.
+## Field results
 
----
+**Latest live check: December 8, 2026 (UTC+8). Hysteria 2 and VLESS-WebSocket each carried one HTTPS request that passed TLS verification and returned HTTP 200.** The requests came from isolated Mihomo instances on Windows and targeted the maintainer's own HTTPS homepage. Caddy, Hysteria 2, and Xray were running on the same ARM64 VPS with Ubuntu 24.04. The [sanitized runtime record](docs/RUNTIME_EVIDENCE.md) includes timestamps, component versions, memory readings, and reproduction steps. This check did not trigger automatic failover or establish which Git commit the deployment came from.
 
-## Quick Start
+| Historical test | Observed result | Scope |
+| --- | --- | --- |
+| UDP outage drill | Switched to TCP after **12.2 s** and returned to Hysteria 2 **20.9 s** after UDP was restored. Successful egress checks returned the same IPv4 address. | One 28-second drill with Windows/Mihomo and a single VPS |
+| Continuous client run | Ran for **30+ hours** and relayed **2.3 GB+** of traffic. | One observation window on the tested home connection and client |
+| DNS sample | **40/40** randomized subdomain queries returned results consistent with the expected remote DNS resolution. | The client, routing, and DNS settings used for that test |
 
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the complete guide.
+See the [benchmark report](docs/BENCHMARKS.md) and [incident notes](docs/POSTMORTEMS.md) for the test conditions and results. These measurements are specific to the environments tested. Repeat the checks if you change the network, client, or transport.
 
-```bash
-git clone https://github.com/Shuang-Sec/EdgeGuard-Proxy.git
+## Quick start
+
+This guide uses **one VPS and the default WebSocket fallback**. You will need:
+
+- An SSH-accessible VPS with a public IPv4 address, running Ubuntu 22.04/24.04 or Debian 12 on `amd64` or `arm64`.
+- A hostname with an A record that resolves directly to the VPS. For the default settings, allow inbound TCP **80 / 443** and UDP **24443–25443**. If you change the UDP ports, update your cloud firewall rules to match.
+- Git and Python 3 on the machine that generates the configuration (local checks used Python 3.12). The client checks also need curl. You will use SSH and SCP to copy the server files.
+
+### 1. Generate the configuration
+
+~~~bash
+git clone --branch v3.0.0 https://github.com/Shuang-Sec/EdgeGuard-Proxy.git
 cd EdgeGuard-Proxy
-
-# Option A (Recommended): Interactive wizard with safe Brutal cap recommendations
 python3 scripts/init-wizard.py
+~~~
 
-# Option B: Manual .env + renderer (WS default or optional XHTTP)
-cp .env.example .env
-python3 scripts/render-configs.py --save-secrets
-# or: python3 scripts/render-configs.py --save-secrets --with-cn-games
-# or: python3 scripts/render-configs.py --save-secrets --fallback-transport xhttp
+Enter your actual IPv4 address and hostname, then select `ws`. The wizard writes the generated files to `dist/`. To configure it by hand, copy [`.env.example`](.env.example) to `.env`, set `VPS_IP` and `PROXY_DOMAIN`, and run `python3 scripts/render-configs.py --save-secrets`. Back up `.env` privately so you can reuse the same credentials when regenerating configs. Keep `.env`, `dist/`, and client QR codes out of public repositories and posts.
 
-# On your Ubuntu/Debian VPS (amd64 or arm64):
-sudo bash scripts/install-server.sh --dist-dir ./dist/server --dry-run
-sudo bash scripts/install-server.sh --dist-dir ./dist/server --with-monitoring
-sudo bash scripts/healthcheck-server.sh
+### 2. Deploy to the VPS
 
-# Effortless offline LAN QR import for iPad / iPhone / Android (self-destructs after 1 scan or 60s):
-python3 scripts/lan-qr-share.py --profile ios
-python3 scripts/lan-qr-share.py --profile android
+> **The commands below are for a VPS with no other Caddy sites.** The installer backs up and overwrites `/etc/caddy/Caddyfile`. If the machine already hosts sites, use a separate VPS or consult the [deployment guide](docs/DEPLOYMENT.md) to plan how to merge the generated site snippet with the shared configuration.
 
-# End-to-end zero-leak client verification:
-python3 scripts/verify-client.py --expected-vps-ip <YOUR_VPS_IP> --proxy-domain <YOUR_DOMAIN> --dns-rounds 20 --check-csp
-```
+On the machine where you generated the configuration, replace `edgeguard-vps` with your SSH alias or login (for example, `user@example.com`):
 
-> Troubleshooting FAQ: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Transports: [docs/TRANSPORTS.md](docs/TRANSPORTS.md) | Monitoring: [docs/MONITORING.md](docs/MONITORING.md) | Standalone Rulesets: [rulesets/README.md](rulesets/README.md) | Tests: `python3 -m unittest discover -s tests -v`
+~~~bash
+ssh edgeguard-vps 'install -d -m 0700 ~/edgeguard-deploy'
+scp -r dist/server scripts/install-server.sh scripts/healthcheck-server.sh edgeguard-vps:~/edgeguard-deploy/
+ssh edgeguard-vps
+~~~
 
----
+On the VPS, check the generated files and CPU architecture with a dry run before installing:
 
-## Privacy & Security Guarantee
+~~~bash
+cd ~/edgeguard-deploy
+sudo bash install-server.sh --dist-dir ./server --dry-run
+sudo bash install-server.sh --dist-dir ./server
+sudo bash healthcheck-server.sh
+~~~
 
-This repository ships **templates and tooling only** (using RFC 5737 `203.0.113.10` and RFC 2606 `proxy.example.com` placeholders). Every commit and full Git history is continuously gated by `scripts/audit-sanitization.py` in GitHub Actions CI, alongside real **Mihomo, Xray-core (SHA-256 verified), and Caddy** validation across both `WS` and `XHTTP` modes and all standalone rulesets. Review [docs/SECURITY.md](docs/SECURITY.md) and [docs/PRIVACY_CHECKLIST.md](docs/PRIVACY_CHECKLIST.md) before deploying or forking.
+### 3. Import a client profile and check both paths
 
-## License
+| Client | Generated files under `dist/client/` | Setup |
+| --- | --- | --- |
+| Mihomo · Windows / macOS / Linux | `windows-clash-verge/`, `macos-clash-verge/`, or `linux-clash-verge/` | Import `profile.yaml` and apply the DNS and TUN settings from the same directory. Keep the default policy group selections in Rule mode. |
+| Mihomo · Android / iOS and iPadOS | `android-flclash/flclash-android.yaml` or `ios-clash-mi/clashmi-ios.yaml` | Follow the mobile import steps in the [deployment guide](docs/DEPLOYMENT.md), or run `python3 scripts/lan-qr-share.py --profile android` on a trusted LAN. Use `--profile ios` for iOS or iPadOS. |
+| Sing-box · Desktop / Mobile | `sing-box/desktop-tun.json` or `sing-box/mobile-tun.json` | Follow the [Sing-box guide](client/sing-box/README.md). If the CLI is available, validate the configuration first with `sing-box check -c`. |
+
+**Transport compatibility:** Keep `ws` if you use both Mihomo and Sing-box. If you choose [XHTTP](docs/TRANSPORTS.md), compatible Mihomo clients can still use the TCP fallback. The Sing-box generator skips the XHTTP outbound for that node and keeps its Hysteria 2 outbound. Sing-box selects paths with a latency-based `urltest` group, while Mihomo's `fallback` group prefers the first healthy path in its configured order.
+
+After importing, select each configured path in turn and visit an HTTPS IP-check site that matches the policy group you are testing. Check the selected path in the client's connection list and verify the egress IP; then restore the default policy. On Mihomo with TUN and FakeIP active, you can run the additional client checks below. Replace the example address and hostname first:
+
+~~~bash
+python3 scripts/verify-client.py --expected-vps-ip 203.0.113.10 --proxy-domain proxy.example.com --dns-rounds 20
+~~~
+
+The script contacts external test services and prints IP addresses and diagnostic results locally. Redact those details before sharing the output. Run `python3 scripts/edgeguard-dash.py --open` to open the local diagnostic dashboard. The dashboard listens only on loopback; on-demand checks send network probes.
+
+## Operations
+
+- **Health checks:** On a native installation, run `sudo bash scripts/healthcheck-server.sh --json`. Use `scripts/multi-node-check.py` to aggregate sanitized results from several nodes. For periodic alerts, see the optional `--with-monitoring` setup in the [monitoring guide](docs/MONITORING.md).
+- **Tuning:** If the connection becomes unstable during peak hours, run `python3 scripts/tune-brutal.py --help` to review the available measurements and recommendations. Use `--apply` only when you want to update your local `.env`.
+- **Upgrades and rollback:** Record the Git tag and component versions, and keep private backups of `.env` and the active Caddy configuration. Render and dry-run the new version, then check the services and both paths after deployment. To roll back, restore the previous configuration and any binaries you changed. The Git tag pins the project templates and scripts; the installer can still resolve current upstream releases when it installs missing binaries.
+
+## Documentation
+
+| What you want to do | Start here |
+| --- | --- |
+| Install from scratch, import a profile, or adjust DNS/TUN | [Native installation](docs/DEPLOYMENT.md) · [Sing-box client guide](client/sing-box/README.md) |
+| Choose a transport, automate deployment, or add a second VPS | [WS vs. XHTTP](docs/TRANSPORTS.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) · [Primary and backup nodes](docs/MULTI_NODE.md) |
+| Check service health, set up alerts, or resolve a problem | [Health checks and optional alerts](docs/MONITORING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Reuse the routing rules | [Standalone rule sets](rulesets/README.md). Configure DNS and TUN for your client separately. |
+| Understand the design, evidence, and limitations | [Architecture](docs/ARCHITECTURE.md) · [Latest runtime record](docs/RUNTIME_EVIDENCE.md) · [Historical benchmarks](docs/BENCHMARKS.md) · [Incident notes](docs/POSTMORTEMS.md) |
+| Report a problem or contribute | [Contributing](CONTRIBUTING.md) · [Publication privacy checklist](docs/PRIVACY_CHECKLIST.md) · [Changelog](CHANGELOG.md) |
+
+## Local validation
+
+After changing templates or documentation, you can generate example configurations and run these checks locally. They do not connect to your VPS or read deployment logs. Install PyYAML for the unit tests in a Python virtual environment; the commands below use Bash on Linux/macOS.
+
+~~~bash
+python3 -m venv .tmp-venv
+source .tmp-venv/bin/activate
+python3 -m pip install PyYAML
+python3 scripts/render-configs.py --example-check --output-dir .tmp-check-ws
+python3 scripts/render-configs.py --example-check --fallback-transport xhttp --output-dir .tmp-check-xhttp
+python3 -m unittest discover -s tests -v
+python3 scripts/audit-sanitization.py --check-git-history
+~~~
 
 [MIT License](LICENSE) © 2026 [Shuang-Sec](https://github.com/Shuang-Sec)
