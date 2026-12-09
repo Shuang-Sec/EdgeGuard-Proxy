@@ -88,7 +88,9 @@ sudo bash install-server.sh --dist-dir ./server --with-monitoring
 sudo bash /usr/local/sbin/edgeguard-healthcheck.sh 2>/dev/null || sudo bash scripts/healthcheck-server.sh
 ```
 
-> **提示**：如果 VPS 上已经运行着其他 Caddy 站点，不要直接覆盖原有 `/etc/caddy/Caddyfile`，改用 `dist/server/caddy/edgeguard-site-snippet.caddy` 将 `__PROXY_DOMAIN__` 站点块合并进你的现有 Caddyfile 后执行 `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl restart caddy`。
+### 已有 Caddy 站点
+
+保留现有 `/etc/caddy/Caddyfile`，参考生成的 `dist/server/caddy/edgeguard-site-snippet.caddy` 合并 EdgeGuard 的独立站点块。合并前备份现有文件，确认代理域名与已有站点互不冲突；按你的站点维护流程验证配置后再加载。不要对已有站点的主机原样执行本节的自动安装命令。
 
 ---
 
