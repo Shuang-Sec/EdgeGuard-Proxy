@@ -2,6 +2,10 @@
 
 这份记录存放维护者 VPS 上的脱敏采样。弱网演练和长时间连续运行结果另见[历史实测基准](BENCHMARKS.md)。
 
+## 2026-12-09 18:43：Caddy 日志 SDK 修复复验
+
+只替换 Caddy 为 `v2.11.9-edgeguard.2`，将独立日志 SDK 升至 `v1.48.0`。Caddy 模块清单、站点配置摘要均一致，Hysteria 2 和 Xray 保持原运行进程。Windows / Mihomo `v1.19.33` 对同一 HTTPS 首页采样，切换前后直连、固定 UDP、固定 WebSocket 三路分别各 **6/6**。升级后采样窗口为 18:43:43–18:43:59（UTC+08:00），三路成功请求的中位总耗时分别为 657.0、435.4、1885.2 ms；样本用来确认可用性。两种架构均另外隔离验证常规访问日志、WebSocket 和 XHTTP 的切换与回切。依赖公告及公开发行状态见[发布说明](RELEASE_STATUS.md)。
+
 ## 2026-12-09 18:19：ARM64 生产组件升级
 
 维护者在 Ubuntu 24.04 / ARM64 VPS 上切换到 Caddy `v2.11.9-edgeguard.1`、Hysteria 2 `v2.14.0-edgeguard.1`、Xray `26.11.9`（构建标识 `676eaf6-edgeguard.1`）。这三份自建产物保留原站点、Hysteria 2 与 Xray 的配置文件；切换前后的配置摘要一致，三个 systemd 进程均从预期的新二进制启动。公开安装器的状态见[发布说明](RELEASE_STATUS.md)。
