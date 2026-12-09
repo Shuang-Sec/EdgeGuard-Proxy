@@ -59,6 +59,8 @@ Use Ubuntu 22.04/24.04 or Debian 12 (`amd64` / `arm64`) with a public IPv4. Poin
 
 From the same Windows / Mihomo test point, all three paths passed **20/20** HTTPS/TLS checks in the morning and **6/6** in the final morning repeat. The 72-hour Caddy log reviewed that morning included **29,331** WebSocket upgrades, **12** responses with status `499`, and no site `5xx` entries.
 
+**18:43 (UTC+08:00): a separate Caddy logging SDK fix followed.** The maintainer deployed `v2.11.9-edgeguard.2` with the logging module at `v1.48.0`, which fixes [GHSA-q7gw-24fr-5p69](https://github.com/advisories/GHSA-q7gw-24fr-5p69). See the [production retest](docs/RUNTIME_EVIDENCE.md) for the deployed build.
+
 | Experiment | Observation |
 | --- | --- |
 | Brief UDP interruption · December 8 | In **5/5** rounds, new requests switched to TCP and switched back to UDP on recovery. Median time to the first success: **25.38 s** out, **13.84 s** back. |

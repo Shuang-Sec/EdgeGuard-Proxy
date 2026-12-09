@@ -52,6 +52,40 @@ class TestAuditSanitization(unittest.TestCase):
                 with patch.object(sys, "argv", ["audit", "--check-git-history"]):
                     self.assertNotEqual(audit_mod.main(), 0)
 
+    @unittest.skipUnless(shutil.which("git"), "需要 Git")
+    def test_history_audits_content_introduced_only_by_a_merge(self):
+        with tempfile.TemporaryDirectory(dir=ROOT, prefix=".tmp-audit-merge-") as tmp:
+            repo = Path(tmp)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", tmp, "-c", "user.name=Fixture", "-c",
+                     "user.email=fixture@users.noreply.github.com", "-c", "commit.gpgsign=false", *args],
+                    check=True, capture_output=True,
+                ).stdout
+
+            git("init", "-q", "-b", "main", "--template=")
+            git("commit", "--allow-empty", "-m", "初始化夹具")
+            git("switch", "-c", "side")
+            git("commit", "--allow-empty", "-m", "侧分支")
+            git("switch", "main")
+            git("commit", "--allow-empty", "-m", "主分支")
+            git("merge", "--no-commit", "--no-ff", "side")
+            # 敏感样例只出现在合并结果，随后提交将它替换成普通值。
+            address = "fixture" + "@private-domain.test"
+            (repo / "sample.txt").write_bytes((address + "\n").encode("ascii"))
+            git("add", "sample.txt")
+            git("commit", "-m", "提交合并结果")
+            (repo / "sample.txt").write_bytes(b"ok\n")
+            git("add", "sample.txt")
+            git("commit", "-m", "清理夹具")
+            # 新增和删除应各找到一处；只有删除命中表示漏扫合并结果。
+            self.assertEqual(git("log", "-1", "--format=%P", "HEAD~1").count(b" "), 1)
+            findings = []
+            with patch.object(audit_mod, "ROOT", repo):
+                audit_mod.audit_history(findings)
+            self.assertEqual(sum(address in item for item in findings), 2)
+
     def test_only_release_lock_digest_column_allows_checksum(self):
         digest = "ab" * 32
         valid = f"caddy\tarm64\tv2.11.9\t{digest}\n"

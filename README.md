@@ -59,6 +59,8 @@ python3 scripts/render-configs.py --example-check --output-dir .tmp-edgeguard-pr
 
 同一测试点早间三条路径各 **20/20** 通过 HTTPS/TLS 校验，末次再测各 **6/6**。早间汇总的同站 72 小时 Caddy 日志记录 **29,331** 次 WebSocket 升级和 **12** 条 `499`，无本站 `5xx`。
 
+**18:43（北京时间）单独修复 Caddy 日志 SDK。** 维护者部署的 `v2.11.9-edgeguard.2` 将日志模块升至 `v1.48.0`，修复 [GHSA-q7gw-24fr-5p69](https://github.com/advisories/GHSA-q7gw-24fr-5p69)。[生产复验](docs/RUNTIME_EVIDENCE.md)和[公开安装包状态](docs/RELEASE_STATUS.md)分别记录。
+
 | 实验 | 观测结果 |
 | --- | --- |
 | UDP 暂时中断 · 12 月 8 日 | **5/5** 轮新请求切到 TCP，恢复后回到 UDP。首次成功请求的中位时间：切换 **25.38 秒**，回切 **13.84 秒**。 |

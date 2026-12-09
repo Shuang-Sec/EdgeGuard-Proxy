@@ -36,7 +36,7 @@ Make 的严格入口是 `make check-local-strict`；例如可加 `CHECK_ARGS="--
 | 检查 | 数据与实际动作 |
 | --- | --- |
 | `python` / `tests` | 编译 `scripts/`、`tests/` 下全部 Python 文件；运行 unittest 全量发现，包括本地回环服务的测试。 |
-| `audit` | 先验证 Git 对象在本地齐全，再对当前树、已有 Git 历史和提交作者运行脱敏审计。无 Git、浅克隆或缺失历史对象都会失败；不会自动补取。 |
+| `audit` | 先验证 Git 对象在本地齐全，再对当前树、已有 Git 历史和提交作者运行脱敏审计，合并提交也检查相对第一父提交的改动。无 Git、浅克隆或缺失历史对象都会失败；不会自动补取。 |
 | `examples` | 单节点/双节点 × WS、XHTTP stream-one、packet-up、auto × 游戏规则关闭/开启，共 **16 组**。每组生成五个平台的 Mihomo 配置、桌面与移动 sing-box 配置及服务端文件，双节点另含备用服务端。渲染器实际解析 YAML/JSON，另检查 Ansible playbook 的目标。 |
 | `bash` / `shellcheck` | 对源脚本与生成的证书同步、防火墙脚本运行 `bash -n` / `shellcheck -S warning`。三次安装预检以临时空目录为主机，覆盖普通安装、监控选项和 XHTTP；另外运行卸载脚本的 `--dry-run`。这些检查不会更改系统。Bash 需要支持关联数组；Windows 优先使用 Git Bash。 |
 | `compose` | 用 Docker CLI 的 Compose v2 插件校验每个主备服务端的 Compose 文件（`config -q`）。使用临时空环境文件，不运行容器。 |

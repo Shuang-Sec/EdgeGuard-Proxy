@@ -7,7 +7,7 @@ Blocks accidental commits/releases containing:
   - Local OS user paths (C:\\Users\\..., /Users/..., /home/...)
   - Non-placeholder / non-noreply personal email addresses
   - UTF-8 BOM or CRLF line endings in Linux/config source files
-  - Optional full `git log -p` history & commit-author audit (`--check-git-history`)
+  - Optional Git history audit including merge changes and commit authors (`--check-git-history`)
 """
 
 import argparse
@@ -157,7 +157,9 @@ def audit_history(findings: list[str]) -> None:
         git("rev-parse", "--verify", "HEAD")
         git("rev-list", "--objects", "--all", "--missing=error", "--quiet")
         authors = git("log", "--all", "--format=%H %an <%ae>")
-        changes = git("log", "--all", "--no-ext-diff", "--no-textconv", "-p")
+        # 全部引用都照常遍历；对合并提交额外读取相对第一父提交的改动。
+        changes = git("log", "--all", "--root", "--diff-merges=first-parent",
+                      "--no-ext-diff", "--no-textconv", "-p")
     except (OSError, subprocess.SubprocessError):
         findings.append("无法完整读取本地 Git 历史；请核对 Git、引用和对象是否齐全。")
         return
