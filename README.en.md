@@ -7,13 +7,13 @@
 <p align="center">
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="#field-results">Field results</a> ·
-  <a href="#documentation">Documentation</a> ·
+  <a href="#documentation">Docs</a> ·
   <a href="README.md">简体中文</a>
 </p>
 <p align="center">
   <a href="https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases/tag/v3.0.0">v3.0.0 release notes</a> ·
   <a href="LICENSE">MIT license</a> ·
-  <a href="https://github.com/Shuang-Sec">Maintained by Shuang-Sec</a>
+  <a href="https://github.com/Shuang-Sec">Shuang-Sec</a>
 </p>
 
 ## Who this is for
