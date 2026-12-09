@@ -40,6 +40,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 
 VALID_FALLBACK_TRANSPORTS = ("ws", "xhttp")
+VALID_MIHOMO_FAILOVER_MODES = ("fallback", "latency")
 VALID_XHTTP_MODES = ("stream-one", "packet-up", "auto")
 DOMAIN_LABEL_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
 WS_PATH_RE = re.compile(r"^/[A-Za-z0-9._~/-]+$")
@@ -263,6 +264,7 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
         "HY2_HOP_INTERVAL": "30",
         "XRAY_LOCAL_PORT": "28443",
         "FALLBACK_TRANSPORT": "ws",
+        "MIHOMO_FAILOVER_MODE": "fallback",
         "XHTTP_MODE": "stream-one",
         "SERVER_UP_MBPS": "300",
         "SERVER_DOWN_MBPS": "300",
@@ -296,6 +298,10 @@ def validate_and_fill(cfg: dict[str, str], is_example: bool) -> tuple[dict[str, 
         raise ValueError(
             f"FALLBACK_TRANSPORT must be one of {VALID_FALLBACK_TRANSPORTS}, got: {cfg['FALLBACK_TRANSPORT']}"
         )
+
+    cfg["MIHOMO_FAILOVER_MODE"] = cfg["MIHOMO_FAILOVER_MODE"].strip().lower()
+    if cfg["MIHOMO_FAILOVER_MODE"] not in VALID_MIHOMO_FAILOVER_MODES:
+        raise ValueError("MIHOMO_FAILOVER_MODE must be one of: fallback, latency")
 
     cfg["XHTTP_MODE"] = cfg["XHTTP_MODE"].strip().lower()
     if cfg["XHTTP_MODE"] not in VALID_XHTTP_MODES:
@@ -535,6 +541,14 @@ def build_backup_proxies_block(cfg: dict[str, str], indent: int = 0, is_mobile: 
     return "\n".join(hy2_lines) + "\n\n" + vless_block
 
 
+def build_mihomo_failover_fields(cfg: dict[str, str], indent: int) -> str:
+    """同一 VPS 的主备通道共用探测策略；多 VPS 的有序回退另行保留。"""
+    fields = ("type: url-test", "timeout: 5000", "tolerance: 150") if (
+        cfg.get("MIHOMO_FAILOVER_MODE") == "latency"
+    ) else ("type: fallback", "timeout: 3000")
+    return "\n".join(" " * indent + field for field in fields)
+
+
 def build_backup_proxy_groups_block(cfg: dict[str, str], is_mobile: bool = False) -> str:
     if not has_backup_node(cfg):
         return ""
@@ -542,13 +556,12 @@ def build_backup_proxy_groups_block(cfg: dict[str, str], is_mobile: bool = False
     if not is_mobile:
         return (
             "- name: Backup-Auto-Failover\n"
-            "  type: fallback\n"
+            f"{build_mihomo_failover_fields(cfg, 2)}\n"
             "  proxies:\n"
             "  - Backup-Node-Hysteria2\n"
             "  - Backup-Node-VLESS-TCP443\n"
             "  url: https://www.gstatic.com/generate_204\n"
             "  interval: 15\n"
-            "  timeout: 3000\n"
             "  lazy: false\n"
             "- name: Multi-Node-Failover\n"
             "  type: fallback\n"
@@ -573,13 +586,12 @@ def build_backup_proxy_groups_block(cfg: dict[str, str], is_mobile: bool = False
     return (
         "\n"
         "  - name: Backup-Auto-Failover\n"
-        "    type: fallback\n"
+        f"{build_mihomo_failover_fields(cfg, 4)}\n"
         "    proxies:\n"
         "      - Backup-Node-Hysteria2\n"
         "      - Backup-Node-VLESS-TCP443\n"
         "    url: https://www.gstatic.com/generate_204\n"
         "    interval: 15\n"
-        "    timeout: 3000\n"
         "    lazy: false\n"
         "\n"
         "  - name: Multi-Node-Failover\n"
@@ -916,6 +928,8 @@ def build_singbox_config(
 
 def build_replacements(cfg: dict[str, str], with_cn_games: bool) -> dict[str, str]:
     multi = has_backup_node(cfg)
+    # 备用服务端的配置投影不含客户端选项。
+    latency_failover = cfg.get("MIHOMO_FAILOVER_MODE") == "latency"
     extras = [d.strip() for d in cfg.get("EXTRA_DIRECT_DOMAINS", "").split(",") if d.strip()]
     all_own = [cfg["PROXY_DOMAIN"]] + extras
     extra_direct_domains = list(extras)
@@ -983,6 +997,10 @@ def build_replacements(cfg: dict[str, str], with_cn_games: bool) -> dict[str, st
         "__HY2_HOP_INTERVAL__": cfg["HY2_HOP_INTERVAL"],
         "__XRAY_LOCAL_PORT__": cfg["XRAY_LOCAL_PORT"],
         "__FALLBACK_TRANSPORT__": cfg["FALLBACK_TRANSPORT"],
+        "__MIHOMO_FAILOVER_FIELDS__": build_mihomo_failover_fields(cfg, 2),
+        "__MIHOMO_MOBILE_FAILOVER_FIELDS__": build_mihomo_failover_fields(cfg, 4),
+        "__MIHOMO_UNIFIED_DELAY__": "false" if latency_failover else "true",
+        "__MIHOMO_PROFILE_SETTINGS__": "unified-delay: false" if latency_failover else "",
         "__XHTTP_MODE__": cfg["XHTTP_MODE"],
         "__SERVER_UP_MBPS__": cfg["SERVER_UP_MBPS"],
         "__SERVER_DOWN_MBPS__": cfg["SERVER_DOWN_MBPS"],
@@ -1307,6 +1325,8 @@ def main() -> int:
     parser.add_argument("--output-dir", default=str(ROOT / "dist"), help="Destination output directory")
     parser.add_argument("--with-cn-games", action="store_true", help="Include optional CN game / ACE / UU Remote direct rules")
     parser.add_argument("--fallback-transport", choices=VALID_FALLBACK_TRANSPORTS, default=None, help="Override FALLBACK_TRANSPORT (ws or xhttp)")
+    parser.add_argument("--mihomo-failover-mode", choices=VALID_MIHOMO_FAILOVER_MODES,
+                        help="Override MIHOMO_FAILOVER_MODE (fallback or latency)")
     parser.add_argument("--xhttp-mode", choices=VALID_XHTTP_MODES, default=None, help="Override XHTTP_MODE when FALLBACK_TRANSPORT=xhttp")
     parser.add_argument("--save-secrets", action="store_true", help="Persist auto-generated secrets back into `.env`")
     parser.add_argument("--example-check", action="store_true", help="Render using RFC placeholder values (for CI/testing)")
@@ -1324,6 +1344,8 @@ def main() -> int:
         raw_cfg["FALLBACK_TRANSPORT"] = args.fallback_transport
         if args.example_multi_node:
             raw_cfg["BACKUP_FALLBACK_TRANSPORT"] = args.fallback_transport
+    if args.mihomo_failover_mode:
+        raw_cfg["MIHOMO_FAILOVER_MODE"] = args.mihomo_failover_mode
     if args.xhttp_mode:
         raw_cfg["XHTTP_MODE"] = args.xhttp_mode
         if args.example_multi_node:

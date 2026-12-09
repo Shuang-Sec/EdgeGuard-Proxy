@@ -10,7 +10,7 @@ allow-lan: false
 ipv6: false
 mode: rule
 find-process-mode: strict
-unified-delay: true
+unified-delay: __MIHOMO_UNIFIED_DELAY__
 tun:
   enable: true
   stack: system

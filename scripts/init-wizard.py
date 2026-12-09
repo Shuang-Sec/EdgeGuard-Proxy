@@ -110,7 +110,9 @@ def format_env_content(cfg: dict[str, str]) -> str:
         "# Local loopback port & transport for Xray VLESS fallback behind Caddy\n"
         f"XRAY_LOCAL_PORT={cfg['XRAY_LOCAL_PORT']}\n"
         f"FALLBACK_TRANSPORT={cfg['FALLBACK_TRANSPORT']}\n"
-        f"XHTTP_MODE={cfg['XHTTP_MODE']}\n\n"
+        f"XHTTP_MODE={cfg['XHTTP_MODE']}\n"
+        "# Mihomo 同 VPS 通道选择：fallback 按可用性，latency 按完整请求耗时\n"
+        f"MIHOMO_FAILOVER_MODE={cfg.get('MIHOMO_FAILOVER_MODE', 'fallback')}\n\n"
         "# Conservative Brutal congestion control bandwidth caps (Mbps)\n"
         f"SERVER_UP_MBPS={cfg['SERVER_UP_MBPS']}\n"
         f"SERVER_DOWN_MBPS={cfg['SERVER_DOWN_MBPS']}\n"
@@ -325,6 +327,7 @@ def run_wizard(
         "HY2_HOP_INTERVAL": str(hy2_hop_interval),
         "XRAY_LOCAL_PORT": str(xray_local_port),
         "FALLBACK_TRANSPORT": fallback_transport,
+        "MIHOMO_FAILOVER_MODE": previous.get("MIHOMO_FAILOVER_MODE", "fallback"),
         "XHTTP_MODE": xhttp_mode,
         "SERVER_UP_MBPS": str(rec["SERVER_UP_MBPS"]),
         "SERVER_DOWN_MBPS": str(rec["SERVER_DOWN_MBPS"]),

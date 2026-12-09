@@ -43,6 +43,8 @@ flowchart LR
 
 ## 运行实测
 
+2026-12-09 早间对同一 HTTPS 首页做了三路对照：直连、Hysteria 2、VLESS-WebSocket 各 **20/20**。[最新现场记录](docs/RUNTIME_EVIDENCE.md)还列出 72 小时的本站 Caddy 采样，以及 UDP 仍可用但变慢时的隔离切换复验。
+
 2026-12-08（北京时间），用 Windows / Mihomo 通过同一台 Ubuntu 24.04 / ARM64 VPS 访问我的 HTTPS 首页。成功请求均校验 TLS 并返回 HTTP 200。[运行记录](docs/RUNTIME_EVIDENCE.md)有组件版本、逐轮数据和复核步骤。
 
 | 现场实际测了什么 | 观测结果 |
@@ -78,6 +80,8 @@ python3 scripts/init-wizard.py
 在向导中填写真实 IPv4 和域名，传输方式选择 `ws`，按提示生成到 `dist/`。用同一 IPv4 和域名重新运行时，可沿用已有密码、UUID 和路径。若向导提示输出目录含手工改动或其他文件，用 `--output-dir` 选择新的空目录，并在后续命令中替换 `dist/`。
 
 也可以复制 [`.env.example`](.env.example) 为 `.env`，填写 `VPS_IP` 和 `PROXY_DOMAIN`，再执行 `python3 scripts/render-configs.py --save-secrets`。请私下备份 `.env`，不要提交或公开 `.env`、`dist/` 和客户端二维码。
+
+已有 VPS，晚高峰 UDP 仍能连通但明显变慢？可设 `MIHOMO_FAILOVER_MODE=latency` 后重新生成并导入客户端配置。参见[晚高峰按时延切换](docs/DEPLOYMENT.md#晚高峰按时延切换)，只改切换策略无需重新部署服务器。
 
 ### 2. 部署到 VPS
 

@@ -43,6 +43,8 @@ The two paths share the VPS and its upstream network. Add a separate backup VPS 
 
 ## Field results
 
+On the morning of December 9, 2026, direct HTTPS, Hysteria 2, and VLESS-WebSocket each completed **20/20** requests to the same homepage. The [latest field notes](docs/RUNTIME_EVIDENCE.md) also document 72 hours of Caddy logs for the site and an isolated selection test where UDP stayed reachable but became slower.
+
 On December 8, 2026 (UTC+8), I used Mihomo on Windows to reach my HTTPS homepage through one ARM64 VPS running Ubuntu 24.04. Every successful request verified TLS and returned HTTP 200. The [field record](docs/RUNTIME_EVIDENCE.md) lists versions, individual rounds and the test method.
 
 | What I tested | What I observed |
@@ -78,6 +80,8 @@ python3 scripts/init-wizard.py
 Enter your actual IPv4 address and hostname, select `ws`, and accept the prompt to generate files in `dist/`. When you revisit the same IPv4 address and hostname, you can reuse the existing password, UUID, and path. If the wizard reports local edits or other files in the output directory, use `--output-dir` to select a new empty directory and substitute it for `dist/` in the following commands.
 
 To configure it by hand, copy [`.env.example`](.env.example) to `.env`, set `VPS_IP` and `PROXY_DOMAIN`, and run `python3 scripts/render-configs.py --save-secrets`. Back up `.env` privately. Keep `.env`, `dist/`, and client QR codes out of public repositories and posts.
+
+If UDP is still reachable but gets slower during peak hours, set `MIHOMO_FAILOVER_MODE=latency` and regenerate and reimport the client profile. See the [latency-based selection steps](docs/DEPLOYMENT.md#晚高峰按时延切换). This client setting does not require redeploying the VPS.
 
 ### 2. Deploy to the VPS
 

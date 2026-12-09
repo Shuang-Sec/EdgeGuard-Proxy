@@ -36,6 +36,7 @@ class TestInitWizard(unittest.TestCase):
             original = (
                 "VPS_IP=203.0.113.55\nPROXY_DOMAIN=edge.example.com\n"
                 "HY2_PASSWORD=fixture-key-keep\nXRAY_UUID=11111111-2222-3333-4444-555555555555\nWS_PATH=/known-path\n"
+                "MIHOMO_FAILOVER_MODE=latency\n"
             )
             (folder / ".env").write_text(original, encoding="utf-8")
             answers = ["yes", "203.0.113.55", "edge.example.com", "", "ws", "240", "50", "500",
@@ -47,6 +48,7 @@ class TestInitWizard(unittest.TestCase):
             self.assertIn("HY2_PASSWORD=fixture-key-keep", env.read_text("utf-8"))
             self.assertIn("PC_DOWN_MBPS=120", env.read_text("utf-8"))
             self.assertIn("WS_PATH=/known-path", env.read_text("utf-8"))
+            self.assertIn("MIHOMO_FAILOVER_MODE=latency", env.read_text("utf-8"))
             backups = list(folder.glob(".env.bak-*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text("utf-8"), original)

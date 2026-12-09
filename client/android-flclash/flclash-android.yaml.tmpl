@@ -4,7 +4,7 @@
 mode: rule
 log-level: warning
 ipv6: false
-unified-delay: true
+unified-delay: __MIHOMO_UNIFIED_DELAY__
 tcp-concurrent: true
 find-process-mode: strict
 
@@ -108,13 +108,12 @@ __MOBILE_BACKUP_PROXIES_BLOCK__
 
 proxy-groups:
   - name: Auto-Failover
-    type: fallback
+__MIHOMO_MOBILE_FAILOVER_FIELDS__
     proxies:
       - Primary-Hy2-PortHop
       - Fallback-VLESS-TCP443
     url: https://www.gstatic.com/generate_204
     interval: 15
-    timeout: 3000
     lazy: false
 __MOBILE_BACKUP_PROXY_GROUPS_BLOCK__
 

@@ -163,6 +163,18 @@ python3 scripts/lan-qr-share.py --profile ios --clash-scheme
 - 手机扫码下载完成 **1 次后立刻自毁关闭**，若 60 秒内未扫码同样自动超时销毁；
 - 首次启用配置后会自动通过 `Auto-Failover` 拉取 `.mrs` 轻量规则集，日常保持 **`Rule` 规则模式 + `Auto-Failover`** 即可。
 
+### 晚高峰按时延切换
+
+默认 `MIHOMO_FAILOVER_MODE=fallback` 按通道顺序选择首个可用节点。UDP 能通过健康检查、但完整 HTTPS 请求明显慢于 TCP 时，可试用 `latency`。在已有的私有 `.env` 中设定后重新渲染；先留存当前客户端配置备份。
+
+~~~bash
+python3 scripts/render-configs.py --save-secrets --output-dir .tmp-latency
+~~~
+
+导入 `.tmp-latency/client/` 中对应平台的客户端文件。生效配置应显示 `Auto-Failover` 为 `url-test`，`interval: 15`、`timeout: 5000`、`tolerance: 150`，且 `unified-delay: false`，以保留不同通道的握手耗时。Clash Verge 的全局覆写可能盖过订阅值，若已开启统一延迟，按生成的 `config.yaml.example` 关闭并核对实际生效值。
+
+同一组的两条通道仍连接同一台 VPS，跨 VPS 的有序回退和 sing-box 配置维持现有策略。健康检查反映指定请求的时延，不能直接度量带宽、丢包或推断已有连接可无损切换。回退时导入留存的客户端配置，或把 `MIHOMO_FAILOVER_MODE` 改回 `fallback` 后重新渲染与导入。两种操作都无需重启 VPS 服务。
+
 ---
 
 ## 五、全维度自动化验收

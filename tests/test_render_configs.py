@@ -22,6 +22,54 @@ render_mod = load_module("render_configs", "scripts/render-configs.py")
 
 
 class TestRenderConfigs(unittest.TestCase):
+    def test_latency_failover_keeps_mihomo_groups_and_runtime_settings_in_sync(self):
+        profile_paths = [
+            "client/windows-clash-verge/profile.yaml",
+            "client/macos-clash-verge/profile.yaml",
+            "client/linux-clash-verge/profile.yaml",
+            "client/android-flclash/flclash-android.yaml",
+            "client/ios-clash-mi/clashmi-ios.yaml",
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            baseline, latency = (Path(temp) / name for name in ("baseline", "latency"))
+            specs = render_mod.example_values(with_backup_node=True)
+            render_mod.render_all(specs, baseline, is_example=True)
+            render_mod.render_all({**specs, "MIHOMO_FAILOVER_MODE": "latency"}, latency, is_example=True)
+            for rel in profile_paths:
+                with self.subTest(profile=rel):
+                    old = yaml.safe_load((baseline / rel).read_text(encoding="utf-8"))
+                    new = yaml.safe_load((latency / rel).read_text(encoding="utf-8"))
+                    self.assertIs(new["unified-delay"], False)
+                    old_groups = {row["name"]: row for row in old["proxy-groups"]}
+                    new_groups = {row["name"]: row for row in new["proxy-groups"]}
+                    for group in ("Auto-Failover", "Backup-Auto-Failover"):
+                        self.assertEqual(old_groups[group]["type"], "fallback")
+                        self.assertEqual(old_groups[group]["timeout"], 3000)
+                        self.assertEqual(new_groups[group]["type"], "url-test")
+                        self.assertEqual(new_groups[group]["timeout"], 5000)
+                        self.assertEqual(new_groups[group]["tolerance"], 150)
+                        self.assertEqual(new_groups[group]["interval"], 15)
+                        self.assertIs(new_groups[group]["lazy"], False)
+                        self.assertEqual(new_groups[group]["proxies"], old_groups[group]["proxies"])
+                    self.assertEqual(new_groups["Multi-Node-Failover"], old_groups["Multi-Node-Failover"])
+                    if rel.endswith("/profile.yaml"):
+                        runtime = latency / Path(rel).parent / "config.yaml.example"
+                        self.assertIs(yaml.safe_load(runtime.read_text(encoding="utf-8"))["unified-delay"], False)
+            for rel in ("server/caddy/Caddyfile", "server/hysteria2/server.yaml", "server/xray/config.json",
+                        "server-backup/xray/config.json", "client/sing-box/desktop-tun.json"):
+                self.assertEqual((latency / rel).read_bytes(), (baseline / rel).read_bytes(), rel)
+
+    def test_unrecognized_mihomo_mode_preserves_existing_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "dist"
+            render_mod.render_all(render_mod.example_values(), out, is_example=True)
+            profile = out / "client/windows-clash-verge/profile.yaml"
+            before = profile.read_bytes()
+            with self.assertRaisesRegex(ValueError, "MIHOMO_FAILOVER_MODE"):
+                render_mod.render_all({**render_mod.example_values(), "MIHOMO_FAILOVER_MODE": "invalid"},
+                                      out, is_example=True)
+            self.assertEqual(profile.read_bytes(), before)
+
     def test_example_render_standard_and_cn_games_all_platforms(self):
         with tempfile.TemporaryDirectory() as tmp:
             std_dir = Path(tmp) / "std"
