@@ -10,9 +10,12 @@ EdgeGuard-Proxy 坚持个人单机极简哲学，不引入 Prometheus / Grafana 
 | :--- | :--- | :--- | :--- |
 | **核心服务异常** | `caddy` / `hysteria2` / `xray-fallback` / `hysteria2-firewall` / `sync-caddy-hysteria2-cert.timer` 任一非 `active` | `CRITICAL` | 立即触发告警 |
 | **TLS 证书即将到期** | `< 15` 天（`ALERT_CERT_DAYS_THRESHOLD=15`）触发 `WARNING`；`< 7` 天升级为 `CRITICAL` | `WARNING` / `CRITICAL` | 提前半个月发现 ACME 续期或证书同步异常 |
-| **24h 高频 TCP 443 兜底接管** | `>= 10` 次/24h（`ALERT_FALLBACK_24H_THRESHOLD=10`） | `WARNING` | 提示近期运营商 UDP 限速/黑洞频发，可考虑调低 Brutal `down` 或更换端口段 |
 | **Xray 兜底错误日志** | `>= 5` 条/24h（`ALERT_XRAY_ERRORS_THRESHOLD=5`） | `WARNING` | 提示兜底通道可能存在配置或连接异常 |
 | **HTTPS 伪装站根路径探针失败** | `GET /` 非 `HTTP 200` | `CRITICAL` | 提示 Caddy 或 TLS 出现异常 |
+
+Caddy 的 WebSocket `101` 表示入口完成协议升级。服务端看不到客户端选择 TCP 的原因；请求存活时间、传输字节数和连续的 `101` 都不能用于统计 UDP → TCP 策略切换。要判断客户端选路，使用[隔离回退演练](FAILOVER_REHEARSAL.md)核对实际连接记录；要比较速度和失败方向，使用[三路对照](LINE_DIAGNOSTICS.md)。
+
+从旧巡检升级时，请同时更新巡检和告警脚本。旧 `ALERT_FALLBACK_24H_THRESHOLD` 配置项已停用，可从现有配置删除。为兼容字段名称，服务端及告警负载仍输出 `real_fallback_sessions_in_window`，值为 `null`；多节点摘要的 `fallbacks_24h` 同样为 `null`。新版告警器可读取旧版包含整数的报告，但不使用该值发送告警；服务、证书、首页和 Xray 错误判断仍照常执行。
 
 ---
 
@@ -25,7 +28,7 @@ EdgeGuard-Proxy 坚持个人单机极简哲学，不引入 Prometheus / Grafana 
    - 一旦新增其他故障或级别升级（指纹变化），立即突破冷却推送；
    - 收到完整巡检报告、且全部指标恢复健康后，发送一次 `[EdgeGuard-Proxy RECOVERED]`（可通过 `ALERT_NOTIFY_RECOVERY=false` 关闭）。
 
-   如采集超时、命令失败、JSON 不完整或命令退出码与报告矛盾，告警器以退出码 **2** 记录 `status=report_unavailable`，不发恢复通知，并保留上次告警状态。可在本机运行 `journalctl -u edgeguard-monitor.service -n 20 --no-pager` 查看。自定义采集器应保留内置巡检的五个服务状态、布尔 `healthy`、证书天数、兜底次数、Xray 错误计数、UDP 接收缓冲错误计数和首页 HTTP 读数；未配置首页时该读数为 `skipped`。内置巡检以 0 表示健康，1 表示已取得异常报告。
+   如采集超时、命令失败、JSON 不完整或命令退出码与报告矛盾，告警器以退出码 **2** 记录 `status=report_unavailable`，不发恢复通知，并保留上次告警状态。可在本机运行 `journalctl -u edgeguard-monitor.service -n 20 --no-pager` 查看。自定义采集器应保留内置巡检的五个服务状态、布尔 `healthy`、证书天数、Xray 错误计数、UDP 接收缓冲错误计数和首页 HTTP 读数；未配置首页时该读数为 `skipped`。内置巡检以 0 表示健康，1 表示已取得异常报告。
 3. **强制 HTTPS 传输**：默认拒绝明文 `http://` Webhook 地址，防止令牌明文泄露。
 
 ---
@@ -77,7 +80,7 @@ sudo python3 /usr/local/sbin/edgeguard-alert-monitor.py --test-alert --dry-run
 sudo python3 /usr/local/sbin/edgeguard-alert-monitor.py --test-alert
 ```
 
-如需模拟具体阈值触发（例如证书 11 天到期 + 14 次兜底接管），也可用 `--input-json ... --dry-run` 试跑；定时器单元已默认启用 `ProtectSystem=strict`、`PrivateDevices=true`、`ProtectHome=true`、`PrivateTmp=true`、`NoNewPrivileges=true` 等 `systemd` 强沙箱隔离（已在 Ubuntu 24.04 ARM64 实机验证通过）。
+如需模拟具体阈值（例如证书 11 天到期、Xray 记录 5 条错误），可用 `--input-json ... --dry-run` 试跑；定时器单元已默认启用 `ProtectSystem=strict`、`PrivateDevices=true`、`ProtectHome=true`、`PrivateTmp=true`、`NoNewPrivileges=true` 等 `systemd` 隔离选项。
 
 查看定时器运行记录：
 ```bash

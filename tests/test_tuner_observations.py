@@ -14,6 +14,23 @@ PROC = "4194304\n8388608\ncubic\nUdp: InDatagrams RcvbufErrors OutDatagrams\nUdp
 
 
 class TunerObservations(unittest.TestCase):
+    def test_switch_count_or_tcp_probe_alone_cannot_write_udp_caps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "settings"
+            env.write_text("PC_DOWN_MBPS=200\n", encoding="utf-8")
+            with patch.object(tuner, "probe_tcp_baseline", return_value={"samples": 6, "ok": 6,
+                    "loss_pct": 0.0, "jitter_ms": 1.0}):
+                for extra in (("--fallback-24h", "614"), ("--probe-host", "localhost")):
+                    rc, _, _ = invoke(tuner, "--skip-download", "--apply", "--env", env, *extra)
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(env.read_text(), "PC_DOWN_MBPS=200\n")
+            self.assertEqual(list(Path(tmp).iterdir()), [env])
+
+    def test_tcp_connection_loss_does_not_label_isp_policing(self):
+        reading = tuner.recommend_brutal_profile(300, 50, 500, loss_pct=12.0)
+        self.assertEqual(reading["risk_tier"], "HIGH_LINK_INSTABILITY")
+        self.assertTrue(any("TCP" in reason for reason in reading["reasons"]))
+
     def test_proc_counters_are_read_by_column_name_and_incomplete_reads_are_unknown(self):
         for raw, good in ((PROC, True), (PROC.replace("RcvbufErrors", "Other"), False),
                           ("", False), ("4194304\n8388608\ncubic\n", False)):

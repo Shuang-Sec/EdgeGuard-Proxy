@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """EdgeGuard-Proxy Automated Brutal Bandwidth & Peak-Hour Jitter Auto-Tuner (Stdlib-Only).
 
-Why this tool exists:
-  Setting aggressive Hysteria 2 Brutal `down` rates (e.g. 500-1000 Mbps) on residential
-  broadband frequently causes provincial ISP UDP QoS policing/blackholing during evening
-  peaks and spikes server-side `UdpRcvbufErrors`. This tool probes live cross-border RTT,
-  jitter, packet loss, throughput, and optional VPS kernel UDP buffer error counters to
-  compute scientifically bounded anti-blackhole Brutal caps — and can optionally write
-  the tuned values straight into `.env` and re-render `dist/`.
+基于 TCP 连接、可选下载和 VPS 接收缓冲区计数，给出保守的 Hysteria 2 带宽预算。
+这些信号不能单独识别运营商限流或测定 UDP 吞吐量。
 """
 
 import argparse
@@ -151,7 +146,7 @@ def recommend_brutal_profile(
     fallback_24h_sessions: int = 0,
     rmem_max: int = 16777216,
 ) -> dict[str, Any]:
-    """Compute conservative anti-blackhole Hysteria 2 Brutal caps from live measurements."""
+    """按实际提供的信号给出保守预算，不推断运营商或链路故障归属。"""
     if isp_down_mbps <= 0 or isp_up_mbps <= 0 or vps_bw_mbps <= 0:
         raise ValueError("isp_down_mbps, isp_up_mbps, and vps_bw_mbps must be positive integers.")
 
@@ -164,7 +159,7 @@ def recommend_brutal_profile(
         risk_tier = "MODERATE"
         pc_down_ceiling = min(pc_down_ceiling, 120)
         reasons.append(
-            f"VPS net.core.rmem_max={rmem_max} (< 16MB); apply `server/sysctl/99-hysteria2-udp.conf` to eliminate kernel UDP drops."
+            f"VPS net.core.rmem_max={rmem_max} (< 16 MiB); compare its setting with observed UDP buffer-error deltas."
         )
 
     if delta_udp_rcvbuf_errors > 0:
@@ -172,16 +167,17 @@ def recommend_brutal_profile(
         pc_down_ceiling = min(pc_down_ceiling, 100)
         mobile_down_ceiling = min(mobile_down_ceiling, 80)
         reasons.append(
-            f"Observed +{delta_udp_rcvbuf_errors} VPS UdpRcvbufErrors during sweep; throttling Brutal ceiling to stop receive-buffer drops."
+            f"Observed +{delta_udp_rcvbuf_errors} host-wide UdpRcvbufErrors during the sweep; using a lower cap pending a repeat measurement."
         )
 
     if fallback_24h_sessions >= 8 or loss_pct >= 10.0:
-        risk_tier = "HIGH_ISP_POLICING"
+        if risk_tier != "HIGH_BUFFER_DROP":
+            risk_tier = "HIGH_LINK_INSTABILITY"
         pc_down_ceiling = min(pc_down_ceiling, 100)
         mobile_down_ceiling = min(mobile_down_ceiling, 80)
         reasons.append(
-            f"Heavy cross-border loss/policing detected (loss={loss_pct}%, 24h_fallbacks={fallback_24h_sessions}); "
-            "capping Brutal down <= 100 Mbps to avoid evening UDP blackholes (consider XHTTP fallback too)."
+            f"High instability signal (TCP connection failures={loss_pct}%, client-reported 24h switches={fallback_24h_sessions}); "
+            "previewing a PC download cap <= 100 Mbps. Repeat on the affected network to identify the cause."
         )
     elif fallback_24h_sessions >= 4 or loss_pct >= 3.0 or jitter_ms >= 80.0:
         if risk_tier == "LOW":
@@ -189,8 +185,8 @@ def recommend_brutal_profile(
         pc_down_ceiling = min(pc_down_ceiling, 130)
         mobile_down_ceiling = min(mobile_down_ceiling, 100)
         reasons.append(
-            f"Moderate congestion/jitter detected (loss={loss_pct}%, jitter={jitter_ms}ms, 24h_fallbacks={fallback_24h_sessions}); "
-            "capping PC down <= 130 Mbps for smooth evening stability."
+            f"Moderate instability signal (TCP connection failures={loss_pct}%, TCP jitter={jitter_ms}ms, "
+            f"client-reported 24h switches={fallback_24h_sessions}); previewing a PC download cap <= 130 Mbps."
         )
 
     server_cap = max(1, min(vps_bw_mbps, 500))
@@ -201,7 +197,7 @@ def recommend_brutal_profile(
         measured_headroom = int(round(measured_down_mbps * 2.0))
         raw_pc_down = min(raw_pc_down, max(100, measured_headroom))
         reasons.append(
-            f"Measured proxy download {measured_down_mbps:.1f} Mbps -> targeting ~2.0x headroom (floor 100 Mbps) without overshooting ISP UDP limits."
+            f"Download sample {measured_down_mbps:.1f} Mbps; using ~2.0x headroom (floor 100 Mbps) within the other caps."
         )
 
     pc_down = max(1, min(raw_pc_down, isp_down_mbps, pc_down_ceiling, server_cap))
@@ -210,7 +206,7 @@ def recommend_brutal_profile(
     mobile_up = max(1, min(int(round(pc_up * 0.7)), pc_up, 40, server_cap))
 
     if not reasons:
-        reasons.append("Link is clean with low loss/jitter; applying standard anti-blackhole Brutal profile.")
+        reasons.append("The supplied observations did not cross a risk threshold; previewing the standard capacity budget.")
 
     return {
         "risk_tier": risk_tier,
@@ -284,7 +280,7 @@ def main() -> int:
     parser.add_argument("--proxy", default="", help="Optional local proxy URL for download sweep (default: system/TUN)")
     parser.add_argument("--skip-download", action="store_true", help="Skip Cloudflare download throughput sweep")
     parser.add_argument("--vps-ssh", default="", help="Optional SSH alias to read VPS UdpRcvbufErrors delta before/after sweep")
-    parser.add_argument("--fallback-24h", type=int, default=0, help="Known 24h fallback takeover count from healthcheck")
+    parser.add_argument("--fallback-24h", type=int, default=0, help="Confirmed client policy switches over 24h; not a count from server access logs")
     parser.add_argument("--simulate-json", default="", help="Load synthetic probe JSON instead of running live network probes")
     parser.add_argument("--apply", action="store_true", help="Write recommended caps back into `--env` (creates timestamped backup)")
     parser.add_argument("--env", default=str(ROOT / ".env"), help="Path to local `.env` when using `--apply`")
@@ -339,8 +335,10 @@ def main() -> int:
     if not observed and not baseline.get("samples"):
         rec["risk_tier"] = "UNMEASURED"
         rec["reasons"] = ["Capacity estimate only; no usable observations were supplied."]
-    if args.apply and not observed:
-        parser.error("No usable observations; settings were left unchanged.")
+    # TCP 建连和手工次数可参与建议，但不能单独授权写入 UDP 带宽设置。
+    has_apply_evidence = (dl.get("ok") and float(dl.get("mbps", 0.0)) > 0) or (delta_err is not None and delta_err > 0)
+    if args.apply and not has_apply_evidence:
+        parser.error("A successful download or a positive UDP receive-buffer error delta is required to apply. Settings were left unchanged.")
     applied_backup = ""
     if args.apply:
         env_p = Path(args.env)
@@ -369,7 +367,7 @@ def main() -> int:
         if baseline.get("samples", 0) > 0:
             print(
                 f"  Baseline TCP Probe : median={baseline['median_rtt_ms']}ms | "
-                f"p95={baseline['p95_rtt_ms']}ms | jitter={baseline['jitter_ms']}ms | loss={baseline['loss_pct']}%"
+                f"p95={baseline['p95_rtt_ms']}ms | jitter={baseline['jitter_ms']}ms | connect_failures={baseline['loss_pct']}%"
             )
         if not dl.get("skipped"):
             print(

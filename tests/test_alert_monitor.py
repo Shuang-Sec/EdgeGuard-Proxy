@@ -60,6 +60,18 @@ def healthy_report(**overrides):
 
 
 class TestAlertMonitor(unittest.TestCase):
+    def test_legacy_traffic_count_does_not_report_client_takeover(self):
+        report = healthy_report(real_fallback_sessions_in_window=614)
+        self.assertEqual(mon_mod.evaluate_alerts(report), [])
+        payload = mon_mod.build_sanitized_payload("fixture", report, [], "test")
+        self.assertIsNone(payload["metrics"]["real_fallback_sessions_in_window"])
+        self.assertNotIn("614", mon_mod.format_human_message(payload))
+
+    def test_unobserved_takeover_count_does_not_mask_service_failure(self):
+        report = healthy_report(real_fallback_sessions_in_window=None, healthy=False)
+        report["services"]["hysteria2"]["status"] = "failed"
+        self.assertIn("SERVICE_DEGRADED:hysteria2", {alert["code"] for alert in mon_mod.evaluate_alerts(report)})
+
     def test_partial_measurement_cannot_be_evaluated_as_healthy(self):
         complete = healthy_report()
         no_timer = dict(complete["services"])
@@ -129,10 +141,9 @@ class TestAlertMonitor(unittest.TestCase):
 
     def test_healthy_report_triggers_zero_alerts(self):
         self.assertEqual(mon_mod.evaluate_alerts(healthy_report()), [])
-        # Exact boundary values just safe (15 days cert, 9 fallbacks, 4 errors)
+        # 证书与 Xray 错误均在阈值边界的健康一侧。
         borderline = healthy_report(
             tls_cert_days_remaining=15,
-            real_fallback_sessions_in_window=9,
             xray_errors_in_window=4,
         )
         self.assertEqual(mon_mod.evaluate_alerts(borderline), [])
@@ -150,7 +161,6 @@ class TestAlertMonitor(unittest.TestCase):
         codes = {a["code"]: a["severity"] for a in alerts}
         self.assertEqual(codes["SERVICE_DEGRADED:hysteria2"], "critical")
         self.assertEqual(codes["TLS_CERT_EXPIRING_SOON"], "warning")
-        self.assertEqual(codes["HIGH_FALLBACK_TAKEOVERS"], "warning")
         self.assertEqual(codes["XRAY_FALLBACK_ERRORS"], "warning")
         self.assertEqual(codes["MASQUERADE_HTTP_DEGRADED"], "critical")
 
@@ -192,7 +202,7 @@ class TestAlertMonitor(unittest.TestCase):
 
     def test_cooldown_deduplication_and_recovery_lifecycle(self):
         a1 = mon_mod.evaluate_alerts(healthy_report(tls_cert_days_remaining=12))
-        a2 = mon_mod.evaluate_alerts(healthy_report(tls_cert_days_remaining=12, real_fallback_sessions_in_window=20))
+        a2 = mon_mod.evaluate_alerts(healthy_report(tls_cert_days_remaining=12, xray_errors_in_window=5))
 
         # 1. First occurrence fires immediately
         act, st = mon_mod.decide_notification(a1, {}, now_ts=1000.0, cooldown_seconds=3600)

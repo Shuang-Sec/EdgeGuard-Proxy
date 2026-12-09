@@ -217,7 +217,7 @@ class TestV3Suite(unittest.TestCase):
         self.assertEqual(clean["recommended_env"]["PC_DOWN_MBPS"], 150)
 
         policing = tuner_mod.recommend_brutal_profile(500, 100, 500, measured_down_mbps=40.0, loss_pct=12.0, fallback_24h_sessions=10)
-        self.assertEqual(policing["risk_tier"], "HIGH_ISP_POLICING")
+        self.assertEqual(policing["risk_tier"], "HIGH_LINK_INSTABILITY")
         self.assertLessEqual(policing["recommended_env"]["PC_DOWN_MBPS"], 100)
         self.assertLessEqual(policing["recommended_env"]["MOBILE_DOWN_MBPS"], 80)
 

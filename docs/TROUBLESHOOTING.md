@@ -2,7 +2,7 @@
 
 ## 1. 平时很快，为什么某时段突然降速到几 Mbps 或首包变慢？
 
-先区分是**服务器负载问题**还是**本地宽带跨国物理丢包**：
+先在问题设备上做[同一目标的三路对照](LINE_DIAGNOSTICS.md)，再对照服务器同一时间的服务、入口状态与 UDP 接收缓冲区错误增量。
 
 1. 在本地客户端绕过代理直接测试到 VPS IP 的 ICMP 丢包（Windows / macOS / Linux）：
    ```bash
@@ -13,8 +13,8 @@
    ```bash
    sudo bash scripts/healthcheck-server.sh
    ```
-- 若 VPS 负载低（`< 1.0`）、本地服务均 `active`，但直连 `ping` 出现 `10%–25%` 物理丢包，属于运营商晚高峰或周末国际出口拥塞。此时 Hysteria 2 Brutal 仍能维持不断流，等拥塞缓解速度会自动回升。
-- 若直连 `ping` 0 丢包但速度依旧慢，检查服务端 `journalctl -u hysteria2 -n 30` 中建连日志的 `"tx"` 字段：若为 `0`，说明客户端未正确配置 `up` / `down` 带宽声明导致 Brutal 未生效。
+- ICMP 丢包、TCP 建连失败和 UDP 隧道超时属于不同观测。即使服务器低负载，也不能单靠 `ping` 判断运营商限流。用同一设备换接入网络复测，并记录两条隧道的同轮响应。
+- 如果只有 UDP 稳定地失败或偏慢，核对 Hysteria 2 连接日志、实际客户端配置和同窗口的 UDP 计数增量。系统启动以来的累计值，以及没有记录的日志窗口，都不能用于判定当前故障。
 
 ---
 
@@ -26,7 +26,7 @@ sudo bash scripts/healthcheck-server.sh --hours 24
 ```
 观察以下三项输出：
 - `xray-fallback : active (RAM=... MB, transport=ws|xhttp)`（内存通常 `< 15 MB`）
-- `Last 24h Fallback: xray_errors=0, real_failover_sessions=<N>`（切换路径的线索；服务器上的后备连接不能区分客户端自动选路和手动选择）
+- `Last 24h Xray: errors=0; client failover count: not measured`（巡检读到的 Xray 错误计数；服务端不统计客户端策略切换）
 - `Masquerade Probe : GET / -> HTTP 200 | plain GET fallback-path -> HTTP 404`（确认伪装站与防主动探测正常）
 
 要确认自动策略确实切到了 TCP，再回到 UDP，运行[本机隔离回退演练](FAILOVER_REHEARSAL.md)。它把成功的请求与临时核心的实际路径匹配。
@@ -58,12 +58,12 @@ sudo bash scripts/healthcheck-server.sh --hours 24
 不要用 `dist/server/caddy/Caddyfile` 覆盖原有配置，改用渲染器自动生成的独立站点片段：
 - 打开 `dist/server/caddy/edgeguard-site-snippet.caddy`（已自动适配你选择的 `ws` 或 `xhttp`）
 - 将其中 `__PROXY_DOMAIN__ { ... }` 块追加到你原有的 `/etc/caddy/Caddyfile`
-- 校验并平滑重启：
+- 用当前运行版本校验配置；管理接口可用时，重载配置：
   ```bash
   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-  sudo systemctl restart caddy
+  sudo systemctl reload caddy
   ```
-  > 注：如果原 Caddyfile 开启了 `admin off`，`systemctl reload caddy` 会因管理接口关闭而报错，直接使用 `systemctl restart caddy`（耗时 `< 200 ms`）即可。
+  > 如果配置使用 `admin off`，先按原站点的管理方式安排维护窗口。进程重启会影响已有连接，耗时取决于当前请求和服务停止期限。见本页的 Caddy 维护检查。
 
 ---
 
@@ -101,3 +101,9 @@ Windows 默认 IPv4 动态端口仅 `16,384` 个，宽带闪断重连风暴容�
 powershell -ExecutionPolicy Bypass -File scripts/windows-expand-dynamic-ports.ps1
 ```
 同时检查任务管理器中是否存在多个重复的旧代理客户端后台进程抢占连接。
+
+## 10. 如何核对 Caddy 重载与二进制切换的影响？
+
+如果只改 Caddyfile，先用当前运行版本验证配置，再执行 `systemctl reload caddy`。默认反向代理仍可能在旧配置卸载时关闭已有 WebSocket；需要延后关闭时，先在测试环境验证 Caddy 的 [stream_close_delay](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#stream_close_delay)，同时观察旧流、手动回滚及重连峰值。
+
+换二进制需要替换进程。维护前用 `systemctl show caddy -p TimeoutStopUSec -p SendSIGKILL` 确认当前停止期限；安排窗口并写好回退。切换后查同一窗口的 `journalctl -u caddy`，区分旧进程正常退出与 `stop-sigterm` 超时被强制终止。即使新进程正常、三路新请求通过，旧 WebSocket 也可能已经断开。要求长连接连续性时，另行验证独立入口的迁移路径。

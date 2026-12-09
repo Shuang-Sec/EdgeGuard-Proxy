@@ -58,7 +58,7 @@ def summarize_node_report(label: str, report: dict[str, Any] | None, error: str 
             "services_active": "0/0",
             "fallback": "unknown",
             "cert_days": -1,
-            "fallbacks_24h": 0,
+            "fallbacks_24h": None,
             "xray_errors": 0,
             "ram_mb": 0.0,
         }
@@ -81,7 +81,8 @@ def summarize_node_report(label: str, report: dict[str, Any] | None, error: str 
         "services_active": f"{active_svcs}/{total_svcs}",
         "fallback": fb_desc,
         "cert_days": int(report.get("tls_cert_days_remaining", -1)),
-        "fallbacks_24h": int(report.get("real_fallback_sessions_in_window", 0)),
+        # 旧版报告中的整数也不是观测到的客户端切换。
+        "fallbacks_24h": None,
         "xray_errors": int(report.get("xray_errors_in_window", 0)),
         "ram_mb": total_ram,
     }
@@ -151,7 +152,7 @@ def format_table(rows: list[dict[str, Any]]) -> str:
         cert_s = f"{r['cert_days']}d" if r["cert_days"] >= 0 else "n/a"
         line = (
             f"  {r['node']:<18} {status:<10} {r['services_active']:<9} {r['fallback']:<16} "
-            f"{cert_s:<7} {r['fallbacks_24h']:<7} {r['xray_errors']:<6} {r['ram_mb']:<7.1f}"
+            f"{cert_s:<7} {'n/a':<7} {r['xray_errors']:<6} {r['ram_mb']:<7.1f}"
         )
         if r["error"]:
             line += f"  [{r['error']}]"

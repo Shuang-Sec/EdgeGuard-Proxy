@@ -14,7 +14,7 @@ Usage: sudo bash scripts/healthcheck-server.sh [OPTIONS]
 
 Options:
   --domain <fqdn>   Domain to probe TLS cert & HTTPS masquerade (auto-detected from /etc/hysteria2/certs if omitted)
-  --hours <int>     Lookback window in hours for Xray & Caddy fallback checks (default: 24)
+  --hours <int>     Lookback window in hours for Xray error logs (default: 24)
   --json            Emit machine-readable JSON summary
   -h, --help        Show this help message
 EOF
@@ -137,7 +137,6 @@ fi
 
 ROOT_HTTP="skipped"
 WS_PLAIN_HTTP="skipped"
-FALLBACK_TAKES="0"
 
 if [[ -n "${DOMAIN}" ]]; then
   ROOT_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}/" 2>/dev/null || true)"
@@ -148,31 +147,6 @@ if [[ -n "${DOMAIN}" ]]; then
   if [[ -n "${FALLBACK_PATH}" ]]; then
     WS_PLAIN_HTTP="$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://${DOMAIN}${FALLBACK_PATH}" 2>/dev/null || true)"
     [[ -z "${WS_PLAIN_HTTP}" ]] && WS_PLAIN_HTTP="000"
-    if [[ -r /var/log/caddy/access.log ]]; then
-      FALLBACK_TAKES="$(python3 - "${FALLBACK_PATH}" "${HOURS}" <<'PYEOF'
-import json, sys, time
-fb_path, hours = sys.argv[1].rstrip("/"), int(sys.argv[2])
-cutoff = time.time() - hours * 3600
-hits = 0
-with open("/var/log/caddy/access.log", "r", encoding="utf-8", errors="ignore") as f:
-    for line in f:
-        if fb_path not in line:
-            continue
-        try:
-            d = json.loads(line)
-        except Exception:
-            continue
-        req_uri = str(d.get("request", {}).get("uri", ""))
-        if not (req_uri == fb_path or req_uri.startswith(fb_path + "/") or req_uri.startswith(fb_path + "?")):
-            continue
-        if float(d.get("ts", 0)) < cutoff:
-            continue
-        if float(d.get("duration", 0)) > 5 or int(d.get("size", 0)) > 10000:
-            hits += 1
-print(hits)
-PYEOF
-)"
-    fi
   fi
 fi
 
@@ -180,7 +154,7 @@ if [[ "${JSON_MODE}" -eq 1 ]]; then
   python3 - "${ST_CADDY}" "${ST_HY2}" "${ST_XRAY}" "${ST_FW}" "${ST_TIMER}" \
     "${MEM_CADDY}" "${MEM_HY2}" "${MEM_XRAY}" "${RMEM_MAX}" "${WMEM_MAX}" "${TCP_CC}" \
     "${CERT_DAYS}" "${XRAY_ERRS}" "${UDP_RCVBUF_ERRS}" "${NAT_HOPS}" \
-    "${ROOT_HTTP}" "${WS_PLAIN_HTTP}" "${FALLBACK_TAKES}" "${FAILURES}" "${FALLBACK_TRANSPORT}" "${FALLBACK_MODE}" <<'PYEOF'
+    "${ROOT_HTTP}" "${WS_PLAIN_HTTP}" "${FAILURES}" "${FALLBACK_TRANSPORT}" "${FALLBACK_MODE}" <<'PYEOF'
 import json, sys
 a = sys.argv[1:]
 print(json.dumps({
@@ -192,16 +166,17 @@ print(json.dumps({
         "sync-caddy-hysteria2-cert.timer": {"status": a[4]},
     },
     "sysctl": {"rmem_max": int(a[8]), "wmem_max": int(a[9]), "tcp_congestion_control": a[10]},
-    "fallback_transport": a[19],
-    "fallback_mode": a[20],
+    "fallback_transport": a[18],
+    "fallback_mode": a[19],
     "tls_cert_days_remaining": int(a[11]),
     "xray_errors_in_window": int(a[12]),
     "kernel_udp_rcvbuf_errors": int(a[13]),
     "iptables_nat_port_hop_packets": int(a[14]),
     "masquerade_root_http": a[15],
     "ws_plain_get_http": a[16],
-    "real_fallback_sessions_in_window": int(a[17]),
-    "healthy": int(a[18]) == 0,
+    # 日志只能看到已到达 TCP 的请求，无法判断客户端是否从 UDP 切换。
+    "real_fallback_sessions_in_window": None,
+    "healthy": int(a[17]) == 0,
 }, indent=2))
 PYEOF
 else
@@ -214,7 +189,7 @@ else
   echo "  Sysctl           : rmem_max=${RMEM_MAX}, wmem_max=${WMEM_MAX}, tcp_cc=${TCP_CC}"
   echo "  TLS Cert Expiry  : ${CERT_DAYS} day(s) remaining"
   echo "  UDP RcvbufErrors : ${UDP_RCVBUF_ERRS} | NAT Port-Hop Packets: ${NAT_HOPS}"
-  echo "  Last ${HOURS}h Fallback: xray_errors=${XRAY_ERRS}, real_failover_sessions=${FALLBACK_TAKES}"
+  echo "  Last ${HOURS}h Xray: errors=${XRAY_ERRS}; client failover count: not measured"
   echo "  Masquerade Probe : GET / -> HTTP ${ROOT_HTTP} | plain GET fallback-path -> HTTP ${WS_PLAIN_HTTP}"
   if [[ "${FAILURES}" -eq 0 ]]; then
     echo "OVERALL STATUS: HEALTHY"

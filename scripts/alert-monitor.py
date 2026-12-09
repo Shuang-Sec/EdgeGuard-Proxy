@@ -101,9 +101,13 @@ def validate_health_report(report: object) -> None:
             raise ValueError("invalid memory reading")
     if type(report.get("tls_cert_days_remaining")) is not int:
         raise ValueError("invalid certificate reading")
-    for key in ("real_fallback_sessions_in_window", "xray_errors_in_window", "kernel_udp_rcvbuf_errors"):
+    for key in ("xray_errors_in_window", "kernel_udp_rcvbuf_errors"):
         if type(report.get(key)) is not int or report[key] < 0:
             raise ValueError("invalid counter")
+    # 兼容旧巡检格式；旧整数来自流量启发式，从不用于判断客户端策略。
+    legacy = report.get("real_fallback_sessions_in_window")
+    if legacy is not None and (type(legacy) is not int or legacy < 0):
+        raise ValueError("invalid legacy counter")
     http = report.get("masquerade_root_http")
     if not isinstance(http, str) or (http != "skipped" and not re.fullmatch(r"[0-9]{3}", http)):
         raise ValueError("invalid HTTP reading")
@@ -112,7 +116,6 @@ def validate_health_report(report: object) -> None:
 def evaluate_alerts(
     report: dict[str, Any],
     cert_days_threshold: int = 15,
-    fallback_24h_threshold: int = 10,
     xray_errors_threshold: int = 5,
 ) -> list[dict[str, str]]:
     """Evaluate healthcheck JSON report against alert thresholds."""
@@ -155,19 +158,6 @@ def evaluate_alerts(
                 "code": "TLS_CERT_EXPIRING_SOON",
                 "severity": "warning",
                 "message": f"TLS certificate expires in {cert_days} day(s) (< {cert_days_threshold} days threshold).",
-            }
-        )
-
-    fallback_sessions = int(report.get("real_fallback_sessions_in_window", 0))
-    if fallback_sessions >= fallback_24h_threshold:
-        alerts.append(
-            {
-                "code": "HIGH_FALLBACK_TAKEOVERS",
-                "severity": "warning",
-                "message": (
-                    f"High-frequency TCP 443 fallback takeovers detected: "
-                    f"{fallback_sessions} session(s) in window (threshold >= {fallback_24h_threshold})."
-                ),
             }
         )
 
@@ -251,7 +241,7 @@ def build_sanitized_payload(
             "healthy": bool(report.get("healthy", False)),
             "fallback_transport": sanitize_text(str(report.get("fallback_transport", "ws"))),
             "tls_cert_days_remaining": int(report.get("tls_cert_days_remaining", -1)),
-            "real_fallback_sessions_in_window": int(report.get("real_fallback_sessions_in_window", 0)),
+            "real_fallback_sessions_in_window": None,
             "xray_errors_in_window": int(report.get("xray_errors_in_window", 0)),
             "kernel_udp_rcvbuf_errors": int(report.get("kernel_udp_rcvbuf_errors", 0)),
             "masquerade_root_http": sanitize_text(str(report.get("masquerade_root_http", "skipped"))),
@@ -284,8 +274,8 @@ def format_human_message(payload: dict[str, Any]) -> str:
         f"Time (UTC): {ts}\n"
         f"Services: {', '.join(svc_parts)}\n"
         f"TLS Cert: {m['tls_cert_days_remaining']}d | "
-        f"Fallback({m['fallback_transport']}) 24h: {m['real_fallback_sessions_in_window']} sessions / "
-        f"{m['xray_errors_in_window']} errs | "
+        f"Fallback({m['fallback_transport']}): client switches not measured, "
+        f"{m['xray_errors_in_window']} Xray errs | "
         f"UDP RcvbufErrs: {m['kernel_udp_rcvbuf_errors']}"
     )
     return sanitize_text(header + "\n" + "\n".join(body_lines) + "\n" + summary)
@@ -501,7 +491,6 @@ def main() -> int:
     for key in [
         "NODE_LABEL",
         "ALERT_CERT_DAYS_THRESHOLD",
-        "ALERT_FALLBACK_24H_THRESHOLD",
         "ALERT_XRAY_ERRORS_THRESHOLD",
         "ALERT_COOLDOWN_MINUTES",
         "ALERT_NOTIFY_RECOVERY",
@@ -532,7 +521,7 @@ def main() -> int:
             "xray_errors_in_window": 0,
             "kernel_udp_rcvbuf_errors": 0,
             "masquerade_root_http": "200",
-            "real_fallback_sessions_in_window": 0,
+            "real_fallback_sessions_in_window": None,
             "healthy": True,
         }
         test_alerts = [
@@ -565,14 +554,13 @@ def main() -> int:
         return 1 if errors else 0
 
     cert_thresh = int(cfg.get("ALERT_CERT_DAYS_THRESHOLD") or 15)
-    fb_thresh = int(cfg.get("ALERT_FALLBACK_24H_THRESHOLD") or 10)
     xray_err_thresh = int(cfg.get("ALERT_XRAY_ERRORS_THRESHOLD") or 5)
     cooldown_sec = int(cfg.get("ALERT_COOLDOWN_MINUTES") or 360) * 60
     notify_recovery = (cfg.get("ALERT_NOTIFY_RECOVERY") or "true").lower() in ("1", "true", "yes")
 
     try:
         report = load_health_report(args.input_json or None, args.healthcheck_cmd)
-        alerts = evaluate_alerts(report, cert_thresh, fb_thresh, xray_err_thresh)
+        alerts = evaluate_alerts(report, cert_thresh, xray_err_thresh)
     except (OSError, ValueError, OverflowError, subprocess.TimeoutExpired) as exc:
         # 不发送恢复通知、不重写旧状态；原始错误可能带命令、文件或现场值。
         print(f"[edgeguard-monitor] status=report_unavailable reason={type(exc).__name__}", file=sys.stderr)

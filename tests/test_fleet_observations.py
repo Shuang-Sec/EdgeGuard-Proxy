@@ -12,6 +12,15 @@ fleet = load_cli("multi-node-check")
 
 
 class FleetObservations(unittest.TestCase):
+    def test_fleet_keeps_client_switches_unknown_for_both_report_versions(self):
+        for reported in (614, None):
+            with self.subTest(reported=reported):
+                row = fleet.summarize_node_report("sample", {"healthy": True,
+                    "services": {"sample": {"status": "active"}}, "real_fallback_sessions_in_window": reported})
+                self.assertTrue(row["healthy"])
+                self.assertIsNone(row["fallbacks_24h"])
+                self.assertIn("n/a", fleet.format_table([row]))
+
     def test_empty_or_untyped_observations_are_never_healthy(self):
         for data in ({"healthy": True}, {"healthy": "false", "services": {"sample": {"status": "active"}}},
                      {"healthy": True, "services": {"sample": {}}}):
