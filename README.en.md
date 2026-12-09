@@ -9,6 +9,8 @@
 
 [中文](README.md) · English · [Quick start](#quick-start) · [Field results](#field-results) · [Documentation](#documentation)
 
+**Candidate status (December 9, 2026):** Installation and rollback passed on the test VM. All three pinned server binaries matched a high-severity upstream dependency advisory. Production installs and upgrades with these artifacts should wait. See the [release status, scope and next steps](docs/RELEASE_STATUS.md).
+
 EdgeGuard-Proxy provides configuration templates and tools for self-hosting a personal proxy. If the UDP path becomes unavailable while TCP 443 is still reachable, the client can switch to the other path on the same VPS. If both services share a single public IPv4 egress address, that address stays the same when the client switches. Use one set of parameters to generate the server configuration and profiles for Mihomo and Sing-box.
 
 ## Design and trade-offs

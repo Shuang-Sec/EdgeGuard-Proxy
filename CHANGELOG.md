@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+当前候选已验收功能，但锁定的上游发行物仍命中高危公告。生产发布条件见[发布状态](docs/RELEASE_STATUS.md)。
+
 - 裸机安装按 `amd64` / `arm64` 版本清单下载 Caddy、Hysteria 2 和 Xray 产物，核对 SHA-256；生成包附带配置来源记录。
 - 预检确认目标架构和 Caddyfile 归属。默认拒绝接管未管理或已手工修改的 Caddyfile；共享模式保留既有 Caddy 配置与运行实例。
 - 安装前在暂存区验证 Caddy / Xray，备份受管配置、组件及服务状态；失败时尝试自动恢复，快照附有可独立运行的手动恢复工具。渲染保护非空旧目录，安装预检拒绝混包；迁移步骤见[部署指南](docs/DEPLOYMENT.md#升级与回退)。
