@@ -1,6 +1,6 @@
 # EdgeGuard-Proxy：品牌与发布文案
 
-**项目定位：** 一台 VPS，两条通道，运行状态有据可查。EdgeGuard-Proxy 是 Shuang-Sec 维护的个人开源项目，提供双通道自托管代理的配置生成器、部署工具与运行记录。
+**项目定位：** 一台 VPS，两条通道。EdgeGuard-Proxy 是 Shuang-Sec 维护的个人开源项目，提供双通道自托管代理的配置生成器、部署工具与实测记录。
 
 | 素材 | 用法 |
 | --- | --- |
@@ -14,9 +14,9 @@
 
 > 一台 VPS 上的自托管双通道代理，带配置生成、部署巡检和可复核的运行记录。
 
-> Self-hosted dual-transport proxy stack for one VPS, with deployment tooling and documented field checks.
+> Self-hosted proxy for one VPS: Hysteria 2 over UDP and VLESS over TCP 443, with config generation, deployment guides, and field checks.
 
-建议 Topics：`self-hosted`、`personal-proxy`、`hysteria2`、`caddy`、`xray`、`mihomo`、`sing-box`、`failover`。
+推荐 Topics：`self-hosted`、`personal-proxy`、`hysteria2`、`vless`、`websocket`、`caddy`、`xray`、`mihomo`、`clash-verge`、`sing-box`、`failover`。
 
 ## 可直接分享
 
@@ -28,10 +28,4 @@
 >
 > [EdgeGuard-Proxy · GitHub](https://github.com/Shuang-Sec/EdgeGuard-Proxy)
 
-## 本轮发布文案草稿
-
-以下是候选版素材。公开分享时应附上[当前发布状态](RELEASE_STATUS.md)：锁定的官方服务端组件有待修复的上游依赖问题，不能宣传为生产升级推荐。
-
-> **EdgeGuard-Proxy：给一台 VPS 的两条通道，也给每次升级一条回退路径。** 这次把裸机安装依赖锁到了具体版本，加入共享 Caddy 的预检、受管文件快照和独立恢复命令。12 月 8 日的现场抽样中，Hysteria 2 为 20/20，VLESS-WebSocket 为 19/20；另一次五轮切换都成功回到了主通道。仓库列出了那次超时、每轮耗时和复核方法。[实测](RUNTIME_EVIDENCE.md) · [安装与回退](INSTALL_VALIDATION.md) · [迁移](DEPLOYMENT.md#升级与回退)
-
-正式发布时再填写真实标签。品牌图不写测速或可用率承诺；发布说明链接到[变更日志](../CHANGELOG.md)。引用实测时一起给出日期、环境和样本量；同机两条通道共享宿主机，切换到另一台 VPS 也可能改变出口地址。
+公开介绍请同时链接到[运行实测](RUNTIME_EVIDENCE.md)和[当前上游依赖状态](UPSTREAM_STATUS.md)。

@@ -1,153 +1,81 @@
-# EdgeGuard-Proxy
+<h1 align="center">
+  <img src="docs/assets/edgeguard-banner.svg" alt="EdgeGuard-Proxy — Shuang-Sec" width="100%" />
+</h1>
 
-![EdgeGuard-Proxy · Shuang-Sec](docs/assets/edgeguard-banner.svg)
+<p align="center"><strong>一台 VPS，两条通道。把自托管代理从搭起来，做到能检查、能维护。</strong></p>
+<p align="center">Hysteria 2 走 UDP，VLESS-WebSocket 走 TCP 443。<br />同一套参数生成服务端、Mihomo 与 sing-box 配置。</p>
+<p align="center">
+  <a href="#快速开始"><strong>快速开始</strong></a> ·
+  <a href="#运行实测">运行实测</a> ·
+  <a href="#文档导航">文档导航</a> ·
+  <a href="README.en.md">English</a>
+</p>
+<p align="center">
+  <a href="https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases/tag/v3.0.0">v3.0.0 发布说明</a> ·
+  <a href="LICENSE">MIT 许可</a> ·
+  <a href="https://github.com/Shuang-Sec">Shuang-Sec 维护</a>
+</p>
 
-**一台 VPS，两条通道，运行状态有据可查。** 我是 [Shuang-Sec](https://github.com/Shuang-Sec)。我把自己维护单台 VPS 时用到的配置向导、部署工具和故障记录整理成了这个项目：平时用 Hysteria 2，UDP 不通时还能用同机的 VLESS / TCP 443。
+## 这个项目适合谁
 
-[![最新发布](https://img.shields.io/github/v/release/Shuang-Sec/EdgeGuard-Proxy)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases)
-[![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+如果你有一台自己维护的 VPS，希望在 UDP 不可用时还能经同一台机器走 TCP，EdgeGuard-Proxy 提供从配置生成、安装到链路验证的一套工具。这个项目源于我维护个人节点时遇到的断线与排查问题；[实测](#运行实测)公开记录测试条件和失败样本，方便你判断自己的环境是否适用。
 
-中文 · [English](README.en.md) · [快速开始](#快速开始) · [运行实测](#运行实测) · [文档索引](#文档索引)
+- **同机双通道：** Mihomo 的默认后备组按顺序选第一个健康通道。两条通道共用单公网 IPv4 出口时，同机切换可保留出口地址；已建立的连接可能需要重连。
+- **一次配置，多端导入：** 向导生成服务端、Mihomo 和 sing-box 配置。桌面端按指南应用 DNS 与 TUN 设置；跨核心使用时优先选默认的 WebSocket。
+- **能巡检、能排查：** 提供服务端健康检查、本地诊断看板和[故障排查步骤](docs/TROUBLESHOOTING.md)。整台 VPS 或其上游故障时，需另备独立节点。
 
-**候选版状态（2026-12-09）：** 新安装器已通过隔离机上的部署与回退验证。锁定的三个官方服务端程序均命中一条上游高危依赖公告，暂不建议使用这组产物新装或升级生产服务。见[发布状态、影响范围与后续条件](docs/RELEASE_STATUS.md)。
+[查看两条通道如何工作 →](docs/ARCHITECTURE.md)
 
-EdgeGuard-Proxy 是一套供个人自托管的配置模板和运维工具。当 UDP 路径不可用但 TCP 443 仍然可达时，客户端可以改用同一台 VPS 上的后备通道。在 VPS 只有一个公网 IPv4 出口的前提下，同机换协议会保留这个出口地址。仓库提供一套共用参数，可生成服务端与 Mihomo、Sing-box 客户端配置。
-
-## 设计与取舍
-
-~~~mermaid
-flowchart LR
-    App["应用流量"] --> Rules["Mihomo / Sing-box<br/>TUN + DNS + 分流"]
-    Rules -->|"局域网与已匹配的直连流量"| Direct["本地网络"]
-    Rules -->|"代理流量"| Select["客户端策略组选路"]
-    subgraph VPS["一台 VPS"]
-        Hy2["Hysteria 2"]
-        Caddy["Caddy · TLS"]
-        Xray["Xray · VLESS · 回环监听"]
-        Exit["公网 IPv4 出口"]
-        Caddy -->|"WebSocket / 可选 XHTTP"| Xray
-        Hy2 --> Exit
-        Xray --> Exit
-    end
-    Select -->|"UDP / QUIC"| Hy2
-    Select -->|"TCP 443"| Caddy
-~~~
-
-| 场景 | 项目如何处理 | 使用时要知道 |
-| --- | --- | --- |
-| UDP 不稳定 | 默认部署 Hysteria 2 + VLESS-WebSocket；Mihomo 的 `Auto-Failover` 检查两条通道，优先选择列表中首个健康通道 | 切换速度取决于探测和网络状态；切换时已有连接可能重建 |
-| 离不开代理才能解析代理域名 | 以节点 IPv4 建连，仍按域名校验 TLS；配置静态 Hosts、DNS 和 TUN 排除项 | 导入桌面配置后还需要应用对应的 DNS 和 TUN 设置 |
-| AI 与其他流量有不同的出口要求 | 已覆盖的 AI 相关规则优先；`AI` 组默认用主 VPS、不含 `DIRECT`。配置备用 VPS 后，`PROXY` 可自动跨节点，`AI` 需手动选备 | 切到另一台 VPS 可能改变出口 IP；规则覆盖范围以当前配置为准 |
-
-一台 VPS 上的两条通道仍共享宿主机和上游网络。整机故障需要独立的备用节点；本仓库面向个人部署，未提供多用户面板或托管服务。详见[架构说明](docs/ARCHITECTURE.md)、[多节点指南](docs/MULTI_NODE.md)和[安全边界](docs/SECURITY.md)。
-
-## 运行实测
-
-2026-12-09 早间对同一 HTTPS 首页做了三路对照：直连、Hysteria 2、VLESS-WebSocket 各 **20/20**。[最新现场记录](docs/RUNTIME_EVIDENCE.md)还列出 72 小时的本站 Caddy 采样，以及 UDP 仍可用但变慢时的隔离切换复验。
-
-2026-12-08（北京时间），用 Windows / Mihomo 通过同一台 Ubuntu 24.04 / ARM64 VPS 访问我的 HTTPS 首页。成功请求均校验 TLS 并返回 HTTP 200。[运行记录](docs/RUNTIME_EVIDENCE.md)有组件版本、逐轮数据和复核步骤。
-
-| 现场实际测了什么 | 观测结果 |
-| --- | --- |
-| 22:55–22:57，每条通道连续请求 20 次 | Hysteria 2 **20/20**；VLESS-WebSocket **19/20**，另 1 次建立了代理连接，但首页在 10 秒内未返回 |
-| 23:07–23:10，5 轮停用并恢复测试客户端的 UDP 通道 | **5/5** 切到 TCP 并恢复 UDP。首次成功请求的中位时间：切换 **25.38 秒**，恢复 **13.84 秒** |
-| 23:07–23:38，每分钟固定通道各请求一次 | 两条通道分别 **31/31**；三个核心服务在三次快照中均保持活动。[逐分钟 CSV](docs/evidence/2026-12-08-minute-samples.csv) |
-
-这次没有独立测量出口 IP，也无法确认线上配置对应的 Git 提交。一台 VPS 的 30 分钟采样不代表长期可用率。[候选版安装与回退实测](docs/INSTALL_VALIDATION.md)另列 Debian 测试机上六种情形及结果。
-
-| 历史实验 | 观测结果 | 范围 |
-| --- | --- | --- |
-| UDP 路径中断演练 | **12.2 秒**切到 TCP；解除后 **20.9 秒**切回 Hysteria 2；已成功采集的出口 IPv4 一致 | 单次 28 秒演练，Windows/Mihomo 与同一台 VPS |
-| 客户端持续运行 | **30+ 小时**，累计转发 **2.3 GB+** | 当次家宽与客户端运行窗口 |
-| DNS 抽样 | **40/40** 次随机子域查询返回预期的远端解析结果 | 当次客户端、路由和 DNS 配置 |
-
-历史数据和原始口径见[实测基准报告](docs/BENCHMARKS.md)及[故障复盘](docs/POSTMORTEMS.md)。这些观察值不是可用性承诺；换网络、客户端或传输方式后，请重新验收。
+**已有节点，晚高峰却变慢？** 在发生问题的设备上做[三路同目标对照](docs/LINE_DIAGNOSTICS.md)：直连、固定 UDP、固定 TCP，并保存脱敏结果。UDP 仍可用但多轮慢于 TCP 时，再评估[按时延切换](docs/DEPLOYMENT.md#晚高峰按时延切换)。这两项目前在开发候选中，不需要更新 VPS 就能验证客户端行为。
 
 ## 快速开始
 
-以下为**单台 VPS + 默认 WebSocket** 路线，命令适用于包含 [裸机版本锁](deploy/bare-metal.lock.tsv)的当前代码。先从本页对应的标签、提交或交付压缩包取得完整代码。从已发布的 [v3.0.0](https://github.com/Shuang-Sec/EdgeGuard-Proxy/tree/v3.0.0) 安装，请使用[该版本指南](https://github.com/Shuang-Sec/EdgeGuard-Proxy/blob/v3.0.0/docs/DEPLOYMENT.md)。需准备：
+### 先在本地试，不需要 VPS
 
-- 可通过 SSH 管理、具备公网 IPv4 的 Ubuntu 22.04/24.04 或 Debian 12 VPS（`amd64` / `arm64`）。
-- 一个 A 记录指向 VPS 的域名，直接解析到 VPS。按默认模板放行入站 TCP **80 / 443**、UDP **24443–25443**；自定义 UDP 端口时同步调整云防火墙。
-- 配置生成端安装 Git 和 Python 3（本次本地核验用 3.12）；客户端验收还需要 curl。SSH 和 SCP 用于传输配置。
-
-### 1. 生成配置
+需要 Git 和 Python 3。以下只生成一套示例文件，适合先看清服务端与客户端的目录结构。
 
 ~~~bash
-python3 scripts/init-wizard.py
+git clone --branch v3.0.0 https://github.com/Shuang-Sec/EdgeGuard-Proxy.git
+cd EdgeGuard-Proxy
+python3 scripts/render-configs.py --example-check --output-dir .tmp-edgeguard-preview
 ~~~
 
-在向导中填写真实 IPv4 和域名，传输方式选择 `ws`，按提示生成到 `dist/`。用同一 IPv4 和域名重新运行时，可沿用已有密码、UUID 和路径。若向导提示输出目录含手工改动或其他文件，用 `--output-dir` 选择新的空目录，并在后续命令中替换 `dist/`。
+成功后查看 `.tmp-edgeguard-preview/server/` 和 `.tmp-edgeguard-preview/client/`。示例文件不用于实际联网。
 
-也可以复制 [`.env.example`](.env.example) 为 `.env`，填写 `VPS_IP` 和 `PROXY_DOMAIN`，再执行 `python3 scripts/render-configs.py --save-secrets`。请私下备份 `.env`，不要提交或公开 `.env`、`dist/` 和客户端二维码。
+### 部署到自己的 VPS
 
-已有 VPS，晚高峰 UDP 仍能连通但明显变慢？可设 `MIHOMO_FAILOVER_MODE=latency` 后重新生成并导入客户端配置。参见[晚高峰按时延切换](docs/DEPLOYMENT.md#晚高峰按时延切换)，只改切换策略无需重新部署服务器。
+准备带公网 IPv4 的 Ubuntu 22.04/24.04 或 Debian 12 VPS（`amd64` / `arm64`），让域名的 A 记录直指 VPS，并按默认配置放行 TCP **80 / 443** 和 UDP **24443–25443**。
 
-### 2. 部署到 VPS
+> [!IMPORTANT]
+> 以下步骤面向公开的 `v3.0.0`。该版安装器会备份并替换 `/etc/caddy/Caddyfile`；已有 Caddy 站点请按标签文档合并站点片段。准备新装或升级时，先核对[上游发行物状态](docs/UPSTREAM_STATUS.md)；开发候选的生产发布条件见[发布状态](docs/RELEASE_STATUS.md)。
 
-> **已有 Caddy 站点？** 默认安装会拒绝接管已有人工配置。请先按[共享 Caddy 的步骤](docs/DEPLOYMENT.md#已有其他-caddy-站点)合并本次生成的站点片段，验证原站点，再用 `--use-existing-caddy`。该模式保留 Caddyfile 和正在运行的 Caddy 实例。
+1. **生成。** 在上面检出的目录运行 `python3 scripts/init-wizard.py`。填写自己的 IPv4 和域名，传输方式选 `ws`，产物写入 `dist/`。私下备份 `.env`；不要提交或分享 `.env`、`dist/` 和客户端二维码。
+2. **部署。** 按 [v3.0.0 裸机部署指南](https://github.com/Shuang-Sec/EdgeGuard-Proxy/blob/v3.0.0/docs/DEPLOYMENT.md)上传 `dist/server/`、安装器和健康检查脚本。先运行 `sudo bash install-server.sh --dist-dir ./server --dry-run` 检查输入，再按指南安装；随后执行 `sudo bash healthcheck-server.sh`，核对服务状态。Git 标签固定的是本仓库脚本与模板；已发布安装器会为缺失组件解析上游版本。
+3. **导入与验收。** 从 `dist/client/` 导入客户端配置。Mihomo 桌面端导入对应目录的 `profile.yaml` 并应用 DNS/TUN 覆写；Android/iOS 见[移动端导入](docs/DEPLOYMENT.md)，其他环境见 [sing-box 指南](client/sing-box/README.md)。分别固定 UDP、TCP 通道访问会命中代理策略的 HTTPS 站点，核对客户端连接记录，再恢复默认策略。
 
-在生成配置的机器上将 `edgeguard-vps` 替换为自己的 SSH 别名或登录目标（例如 `user@example.com`）：
+## 运行实测
 
-~~~bash
-ssh edgeguard-vps 'install -d -m 0700 ~/edgeguard-deploy'
-scp -r dist/server scripts/install-server.sh scripts/healthcheck-server.sh edgeguard-vps:~/edgeguard-deploy/
-ssh edgeguard-vps
-~~~
+**2026-12-09（北京时间），一台 ARM64 VPS、一个 Windows / Mihomo 测试点。** 早间三条路径各 **20/20** 通过 HTTPS/TLS 校验，末次再测各 **6/6**。14:47 使用新采样器，直连、Hysteria 2 和 VLESS-WebSocket 再各 **6/6** 成功。早间汇总的同站 72 小时 Caddy 日志记录 **29,331** 次 WebSocket 升级和 **12** 条 `499`，无本站 `5xx`。
 
-以下命令在 VPS 上运行。先看预检输出的文件摘要核验、组件版本、架构和 Caddyfile 处理方式；正式安装成功后应看到服务检查结果和本次快照的恢复命令：
-
-~~~bash
-cd ~/edgeguard-deploy
-sudo bash install-server.sh --dist-dir ./server --dry-run
-sudo bash install-server.sh --dist-dir ./server
-sudo bash healthcheck-server.sh
-~~~
-
-### 3. 导入客户端并检查链路
-
-| 客户端 | 生成文件（相对于 `dist/client/`） | 启用方式 |
-| --- | --- | --- |
-| Mihomo · Windows / macOS / Linux | 对应的 `windows-clash-verge/`、`macos-clash-verge/` 或 `linux-clash-verge/` | 导入 `profile.yaml` 后，参照同目录的 DNS 与 TUN 示例启用覆写；策略组保持规则模式下的默认选项 |
-| Mihomo · Android / iOS、iPadOS | `android-flclash/flclash-android.yaml` 或 `ios-clash-mi/clashmi-ios.yaml` | 参照[部署指南](docs/DEPLOYMENT.md)的移动端步骤导入，或在可信局域网用 `python3 scripts/lan-qr-share.py --profile android`（iOS 改为 `ios`） |
-| Sing-box · 桌面 / 移动 | `sing-box/desktop-tun.json` 或 `sing-box/mobile-tun.json` | 按 [Sing-box 指南](client/sing-box/README.md)导入；有 CLI 时先用 `sing-box check -c` 校验 |
-
-**兼容性选择：** 混用 Mihomo 和 Sing-box 时优先保留 `ws`。选用 [XHTTP](docs/TRANSPORTS.md) 时，支持该传输的 Mihomo 客户端仍可使用对应 TCP 通道；仓库的 Sing-box 生成器会省略该节点的 XHTTP 出站，保留 Hysteria 2。Sing-box 使用延迟探测组，选路行为与 Mihomo 的顺序后备组有区别。
-
-导入后，分别选用两条实际配置的通道，访问一个已知会命中该策略组的 HTTPS 出口检测站点。在客户端的连接记录中核对通道及出口，随后恢复默认策略。Mihomo TUN/FakeIP 环境可进一步执行以下专项检查，先将参数替换为自己的实际值：
-
-~~~bash
-python3 scripts/verify-client.py --expected-vps-ip 203.0.113.10 --proxy-domain proxy.example.com --dns-rounds 20
-~~~
-
-该脚本会请求外部检查服务并在本地打印 IP 与诊断结果，分享前先脱敏。可用 `python3 scripts/edgeguard-dash.py --open` 打开本地诊断看板；看板只监听回环地址，按需审计会发起网络探测。
-
-## 日常运维
-
-- **节点巡检：** 裸机可运行 `sudo bash scripts/healthcheck-server.sh --json`，多节点可用 `scripts/multi-node-check.py` 汇总脱敏状态。需要周期告警时，按[监控指南](docs/MONITORING.md)启用可选的 `--with-monitoring`。
-- **链路调参：** 如果晚高峰出现抖动，先用 `python3 scripts/tune-brutal.py --help` 了解测量和推荐参数，再决定是否用 `--apply` 写回本地 `.env`。
-- **升级与回退：** 保留原 `.env`，用同一检出重新生成整个包。首次缺装的组件按锁文件核对 SHA-256；安装器在改写受管配置前保存私有快照。运行失败会尝试恢复，也可用本次输出的命令手动回退。[快照范围、剩余状态与恢复步骤](docs/DEPLOYMENT.md#升级与回退)。
-
-## 文档索引
-
-| 我要做什么 | 从这里开始 |
+| 实验 | 观测结果 |
 | --- | --- |
-| 从零部署、导入或调整 DNS/TUN | [裸机部署](docs/DEPLOYMENT.md) · [Sing-box 客户端](client/sing-box/README.md) |
-| 选择传输、编排或增加一台 VPS | [WS 与 XHTTP](docs/TRANSPORTS.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) · [主备节点](docs/MULTI_NODE.md) |
-| 运维、告警和处理异常 | [只读巡检与可选告警](docs/MONITORING.md) · [诊断结果与退出码](docs/OBSERVATIONS.md) · [故障排查](docs/TROUBLESHOOTING.md) |
-| 复用分流规则 | [独立规则集](rulesets/README.md)；DNS 和 TUN 仍需按客户端环境配置 |
-| 理解能力边界与验证结果 | [架构](docs/ARCHITECTURE.md) · [最新运行记录](docs/RUNTIME_EVIDENCE.md) · [历史基准](docs/BENCHMARKS.md) · [故障复盘](docs/POSTMORTEMS.md) |
-| 提交问题、贡献或分享项目 | [贡献指南](CONTRIBUTING.md) · [发布前脱敏检查](docs/PRIVACY_CHECKLIST.md) · [变更日志](CHANGELOG.md) · [品牌与分享](docs/BRAND.md) |
+| UDP 暂时中断 · 12 月 8 日 | **5/5** 轮新请求切到 TCP，恢复后回到 UDP。首次成功请求的中位时间：切换 **25.38 秒**，回切 **13.84 秒**。 |
+| UDP 仍可用、但较慢 · 12 月 9 日 | 注入时延后，完整请求中位 UDP **1.827 秒**、TCP **1.100 秒**。默认顺序策略仍走 UDP；隔离的时延策略改走 TCP，撤掉时延后切回。该策略是实验候选。 |
 
-## 本地验证
+[查看采样口径、组件版本与复核方法 →](docs/RUNTIME_EVIDENCE.md) · [历史基准](docs/BENCHMARKS.md)
 
-在完整 Git 检出中运行以下命令。一次执行即可检查 16 种示例组合、单测、安装预检和脱敏。缺少的可选工具单独列为 `SKIP`；严格模式会返回非零。详细的[检查范围与离线工具准备](docs/LOCAL_VALIDATION.md)。
+这些观测限于当时的站点、客户端和测试窗口。WebSocket 升级计数不覆盖隧道全程；切换只验证新请求，未验证长连接连续性。现场配置未能对应到唯一 Git 提交。
 
-~~~bash
-python3 -m venv .tmp-venv
-source .tmp-venv/bin/activate
-python3 -m pip install PyYAML
-python3 scripts/check-local.py
-~~~
+## 文档导航
 
-[MIT License](LICENSE) © 2026 [Shuang-Sec](https://github.com/Shuang-Sec)
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 部署与导入 | [裸机 / 既有 Caddy](docs/DEPLOYMENT.md) · [sing-box](client/sing-box/README.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) |
+| 选传输、加备用节点 | [WebSocket 与 XHTTP](docs/TRANSPORTS.md) · [主备 VPS](docs/MULTI_NODE.md) · [独立分流规则](rulesets/README.md) |
+| 检查、告警、处理故障 | [三路同目标对照](docs/LINE_DIAGNOSTICS.md) · [巡检与告警](docs/MONITORING.md) · [故障排查](docs/TROUBLESHOOTING.md) · [故障复盘](docs/POSTMORTEMS.md) |
+| 了解边界和版本 | [架构](docs/ARCHITECTURE.md) · [安全边界](docs/SECURITY.md) · [候选发布状态](docs/RELEASE_STATUS.md) · [本地验收](docs/LOCAL_VALIDATION.md) · [变更日志](CHANGELOG.md) |
+| 报告问题或贡献 | [贡献指南](CONTRIBUTING.md) · [脱敏清单](docs/PRIVACY_CHECKLIST.md) · [品牌与分享](docs/BRAND.md) |
+
+如果这套方案对你有用，欢迎点 Star；遇到异常，可按[问题模板](https://github.com/Shuang-Sec/EdgeGuard-Proxy/issues/new/choose)附上脱敏后的客户端版本、症状和复现条件。
+
+[MIT License](LICENSE) · [Shuang-Sec](https://github.com/Shuang-Sec)

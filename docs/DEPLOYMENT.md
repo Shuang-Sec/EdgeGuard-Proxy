@@ -88,7 +88,7 @@ sudo bash install-server.sh --dist-dir ./server --with-monitoring
 
 预检不下载、不修改系统。它校验包的清单和实际文件，再打印目标架构、版本和 Caddyfile 计划；混用两次渲染的文件会使安装停止。新建、与候选完全相同、项目已登记且未被手工改动的 Caddyfile 分别标为 `create`、`reuse`、`replace-managed`；其他现有配置默认停止。缺装时下载[裸机锁文件](../deploy/bare-metal.lock.tsv)中的官方产物，按 SHA-256 校验。也可用 `--asset-dir /path/to/releases` 指定按预检所示文件名准备的本地产物，校验相同。已在安装器标准路径发现的组件默认保留；`--upgrade-binaries` 只按锁重装 Hysteria 2 和 Xray。Caddy 已安装时保留，系统依赖由发行版的 apt 管理。已有非标准服务或二进制路径时，先盘点生效路径与单位文件，再决定迁移。
 
-### 已有其他 Caddy 站点
+### 已有 Caddy 站点
 
 在维护窗口备份生效的 Caddy 配置，把生成的 `server/caddy/edgeguard-site-snippet.caddy` 合并到现有站点配置。用 Caddy 检查并按原运维方式加载，确认原站点仍可访问。共享预检检查服务是否活动、磁盘配置能否适配，以及域名、匹配条件和反代上游是否包含所需路由。正式安装保留 Caddyfile、运行实例和既有 Caddy 日志权限。仍须发起真实客户端请求来验证已加载的路由：
 

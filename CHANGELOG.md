@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - 局域网扫码分享分别记录已完成和进行中的下载；多个请求同时取配置时，最后一个名额实际送达后再结束分享。
 - 向导重新配置同一 IPv4 和域名时可复用凭据。输入中断或生成目录拒绝覆盖时保留原 `.env`；成功替换前另存备份。
 - Mihomo 配置可选同一 VPS 的按时延切换。当 UDP 还可用但请求慢于 TCP 时，可按[部署指南](docs/DEPLOYMENT.md#晚高峰按时延切换)启用；重新运行向导时保留该选项。
+- 增加[客户端三路对照](docs/LINE_DIAGNOSTICS.md)，同轮比较同一 HTTPS 目标的直连、固定 UDP 和固定 TCP，并导出脱敏的失败与配对时延。无需改动当前选路或 VPS。
 - 裸机安装按 `amd64` / `arm64` 版本清单下载 Caddy、Hysteria 2 和 Xray 产物，核对 SHA-256；生成包附带配置来源记录。
 - 预检确认目标架构和 Caddyfile 归属。默认拒绝接管未管理或已手工修改的 Caddyfile；共享模式保留既有 Caddy 配置与运行实例。
 - 安装前在暂存区验证 Caddy / Xray，备份受管配置、组件及服务状态；失败时尝试自动恢复，快照附有可独立运行的手动恢复工具。渲染保护非空旧目录，安装预检拒绝混包；迁移步骤见[部署指南](docs/DEPLOYMENT.md#升级与回退)。

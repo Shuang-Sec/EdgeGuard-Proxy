@@ -1,29 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 352" role="img" aria-labelledby="title desc">
-  <title id="title">EdgeGuard-Proxy, by Shuang-Sec</title>
-  <desc id="desc">One VPS, two transports. A blue and a mint path meet within a shield.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="340" viewBox="0 0 1120 340" role="img" aria-labelledby="title desc">
+  <title id="title">EdgeGuard-Proxy by Shuang-Sec</title>
+  <desc id="desc">An indigo UDP path and a mint TCP path converge at one VPS.</desc>
   <defs>
-    <linearGradient id="background" x2="1" y2="1">
-      <stop stop-color="#0a1525"/>
-      <stop offset="1" stop-color="#11304a"/>
+    <linearGradient id="base" x2="1" y2="1">
+      <stop stop-color="#101c33"/>
+      <stop offset="1" stop-color="#080f1e"/>
     </linearGradient>
-    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
-      <path d="M36 0H0V36" fill="none" stroke="#40739b" stroke-opacity=".21"/>
+    <radialGradient id="halo">
+      <stop stop-color="#244863" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#244863" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#91b9e6" stroke-opacity=".11"/>
     </pattern>
+    <clipPath id="frame"><rect width="1120" height="340" rx="24"/></clipPath>
   </defs>
-  <rect width="1200" height="352" rx="30" fill="url(#background)"/>
-  <rect x="796" y="26" width="369" height="300" rx="22" fill="#102840" stroke="#345777"/>
-  <rect x="797" y="27" width="367" height="298" rx="21" fill="url(#grid)"/>
-  <path d="M980 55 1070 87v63c0 62-34 104-90 138-56-34-90-76-90-138V87Z" fill="#102339" stroke="#719bc2" stroke-width="2"/>
-  <path d="M862 127h108c25 0 38 44 68 44h62" fill="none" stroke="#83b9ff" stroke-width="7" stroke-linecap="round"/>
-  <path d="M862 216h108c25 0 38-45 68-45h62" fill="none" stroke="#6ee7c1" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="862" cy="127" r="6" fill="#b6d7ff"/>
-  <circle cx="862" cy="216" r="6" fill="#9df6d8"/>
-  <circle cx="1100" cy="171" r="11" fill="#dcfff5"/>
-  <path d="M64 274h650" stroke="#345777"/>
-  <g font-family="Inter,'Segoe UI',Arial,sans-serif">
-    <text x="64" y="70" fill="#83b9ff" font-size="18" font-weight="700" letter-spacing="3">SHUANG-SEC / OPEN SOURCE</text>
-    <text x="60" y="153" fill="#f3f8ff" font-size="74" font-weight="740" letter-spacing="-2">EdgeGuard-Proxy</text>
-    <text x="63" y="218" fill="#cfdfed" font-size="29">One VPS. Two transports.</text>
-    <text x="64" y="311" fill="#6ee7c1" font-size="17" font-weight="650" letter-spacing="2">SELF-HOSTED  ·  HYSTERIA 2  ·  VLESS / WEBSOCKET</text>
+  <g clip-path="url(#frame)">
+    <rect width="1120" height="340" fill="url(#base)"/>
+    <ellipse cx="935" cy="170" rx="345" ry="276" fill="url(#halo)"/>
+    <rect x="606" width="514" height="340" fill="url(#grid)"/>
+    <path d="M0 0h1120" stroke="#a9c8ef" stroke-opacity=".24" stroke-width="2"/>
+    <path d="M53 285h485" stroke="#33455f"/>
+    <rect x="53" y="50" width="224" height="36" rx="18" fill="#182941" stroke="#3d5472"/>
+    <circle cx="70" cy="68" r="4" fill="#62eac4"/>
+    <path d="M624 112h86c51 0 54 58 106 58h55" fill="none" stroke="#86adff" stroke-width="5" stroke-linecap="round"/>
+    <path d="M624 229h86c51 0 54-59 106-59h55" fill="none" stroke="#62eac4" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="624" cy="112" r="7" fill="#c4d6ff" stroke="#243762" stroke-width="3"/>
+    <circle cx="624" cy="229" r="7" fill="#b2ffeb" stroke="#195549" stroke-width="3"/>
+    <circle cx="816" cy="170" r="6" fill="#e4fff7"/>
+    <path d="M957 81l81 27v52c0 55-31 88-81 115-50-27-81-60-81-115v-52z" fill="#101f34" stroke="#789cbf" stroke-width="2"/>
+    <path d="M957 96l66 22v42c0 45-24 72-66 97-42-25-66-52-66-97v-42z" fill="none" stroke="#395976"/>
+    <rect x="925" y="132" width="64" height="26" rx="6" fill="#1b324c" stroke="#8facc9" stroke-width="2"/>
+    <rect x="925" y="165" width="64" height="26" rx="6" fill="#1b324c" stroke="#8facc9" stroke-width="2"/>
+    <path d="M940 145h12m-12 33h12" stroke="#99b9d8" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="975" cy="145" r="3" fill="#86adff"/>
+    <circle cx="975" cy="178" r="3" fill="#62eac4"/>
+    <g font-family="system-ui,'Segoe UI',Arial,sans-serif">
+      <text x="84" y="73" fill="#d6e4f6" font-size="15" font-weight="700" letter-spacing="1.6">SHUANG-SEC / OSS</text>
+      <text x="49" y="173" fill="#f2f7ff" font-size="65" font-weight="800" letter-spacing="-3">EdgeGuard-Proxy</text>
+      <text x="54" y="221" fill="#c3d5ea" font-size="30" font-weight="500">One VPS. Two transports.</text>
+      <text x="54" y="313" fill="#a9bfd7" font-size="15" font-weight="650" letter-spacing="2.6">SELF-HOSTED NETWORK TOOLKIT</text>
+      <text x="624" y="91" fill="#b7cbff" font-size="18" font-weight="750" letter-spacing="1.8">01 / UDP</text>
+      <text x="624" y="259" fill="#9cf5da" font-size="18" font-weight="750" letter-spacing="1.8">02 / TCP</text>
+      <text x="957" y="224" fill="#ccdded" font-size="17" font-weight="750" text-anchor="middle" letter-spacing="2">VPS</text>
+    </g>
   </g>
+  <rect x=".5" y=".5" width="1119" height="339" rx="24" fill="none" stroke="#587594" stroke-opacity=".5"/>
 </svg>
