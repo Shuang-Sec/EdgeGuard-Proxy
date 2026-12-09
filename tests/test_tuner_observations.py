@@ -90,3 +90,22 @@ class TunerObservations(unittest.TestCase):
             self.assertEqual(transfer["ok"], good)
             if good:
                 self.assertEqual((transfer["mbps"], transfer["bytes"], transfer["ttfb_ms"]), (8, 20000, 100))
+
+    def test_download_tool_failure_never_produces_a_usable_measurement(self):
+        for effect in (FileNotFoundError(), subprocess.TimeoutExpired("fixture", 1),
+                       subprocess.CompletedProcess([], 0, "200 NaN 150 0.1 0.2", ""),
+                       subprocess.CompletedProcess([], 0, "200 10 -150 0.1 0.2", ""),
+                       subprocess.CompletedProcess([], 28, "", "private-marker")):
+            with self.subTest(effect=type(effect).__name__), \
+                    patch.object(tuner.subprocess, "run", side_effect=[effect]):
+                result = tuner.measure_download_mbps("http://localhost/example")
+                self.assertFalse(result["ok"])
+                self.assertIn("error", result)
+                self.assertNotIn("private-marker", str(result))
+
+    def test_text_output_explains_when_no_telemetry_was_collected(self):
+        rc, out, _ = invoke(tuner, "--skip-download")
+        self.assertEqual(rc, 0)
+        self.assertIn("delta_UdpRcvbufErrors=n/a", out)
+        self.assertIn("Risk Assessment    : UNMEASURED", out)
+        self.assertIn("Capacity estimate only", out)

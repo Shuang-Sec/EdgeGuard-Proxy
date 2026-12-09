@@ -27,6 +27,20 @@ def controller():
 
 
 class DashboardObservations(unittest.TestCase):
+    def test_missing_routes_are_counted_separately_from_observed_routes(self):
+        cases = [
+            {"metadata": {"host": "service.example.test", "network": "TCP"}, "chains": ["LOCAL", "DIRECT"]},
+            {"metadata": {"host": "service.example.test", "network": "UDP"}, "chains": ["node", "Fallback"]},
+            {"metadata": {"host": "service.example.test", "network": "TCP"}},
+            {"metadata": {"host": "service.example.test", "network": "TCP"}, "chains": "unavailable"},
+        ]
+        report = dash.audit_connections({"connections": cases}, ["service.example.test"])
+        self.assertEqual(report["ai_leak_count"], 1)
+        self.assertEqual(report["ai_protected_count"], 1)
+        self.assertEqual(report.get("ai_unknown_count"), 2)
+        view = dash.render_tui({"connected": True, "traffic": report})
+        self.assertIn("2 routes unknown", view)
+
     def test_single_snapshot_exit_code_matches_what_the_user_observed(self):
         for client, expected in ((None, 1), (controller(), 0)):
             with patch.object(dash, "discover_controller", return_value=client):
@@ -89,3 +103,33 @@ class DashboardObservations(unittest.TestCase):
         reading = dash.collect_snapshot(client, [])
         self.assertFalse(reading["connected"])
         self.assertNotIn("private-marker", str(reading))
+
+    def test_loopback_discovery_checks_version_and_recovers_from_a_non_answering_port(self):
+        from types import SimpleNamespace
+        fake_os = SimpleNamespace(name="posix")
+        result = controller()
+        with patch.object(dash, "os", fake_os), patch.object(dash.Path, "exists", return_value=False), \
+                patch.object(dash, "ControllerClient") as create:
+            first = MagicMock()
+            first.get_json.side_effect = TimeoutError
+            create.side_effect = [first, result]
+            self.assertIs(dash.discover_controller(secret="fixture"), result)
+        self.assertTrue(create.call_args_list[0].args[1].endswith(":9097"))
+        self.assertTrue(create.call_args_list[1].args[1].endswith(":9090"))
+        first.get_json.assert_called_once_with("/version")
+        result.get_json.assert_called_once_with("/version")
+
+    def test_browser_command_handles_start_failure_and_shuts_down_on_interrupt(self):
+        with patch.object(dash, "discover_controller", return_value=None):
+            code, _, err = invoke(dash, "--bind", "0.0.0.0")
+            self.assertEqual(code, 1)
+            self.assertIn("127.0.0.1", err)
+            server = MagicMock(server_address=("127.0.0.1", 18088))
+            server.serve_forever.side_effect = KeyboardInterrupt
+            with patch.object(dash, "create_dashboard_server", return_value=(server, "fixture")), \
+                    patch.object(dash.webbrowser, "open") as launch:
+                code, out, _ = invoke(dash, "--open")
+            self.assertEqual(code, 0)
+            self.assertIn("Stopped.", out)
+            launch.assert_called_once_with("http://127.0.0.1:18088/")
+            server.server_close.assert_called_once()

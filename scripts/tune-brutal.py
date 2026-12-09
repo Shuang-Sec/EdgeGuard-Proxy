@@ -14,6 +14,7 @@ import argparse
 import datetime
 import importlib.util
 import json
+import math
 import os
 import shutil
 import socket
@@ -87,20 +88,30 @@ def measure_download_mbps(
     if proxy:
         cmd.extend(["--proxy", proxy])
     cmd.append(url)
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+    unavailable = {"ok": False, "mbps": 0.0, "bytes": 0, "ttfb_ms": 0.0, "total_s": 0.0}
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return unavailable | {"error": type(exc).__name__}
     if proc.returncode != 0:
-        return {"ok": False, "mbps": 0.0, "bytes": 0, "ttfb_ms": 0.0, "total_s": 0.0, "error": proc.stderr.strip()[:120]}
-    parts = proc.stdout.strip().split()
-    if len(parts) < 5:
-        return {"ok": False, "mbps": 0.0, "bytes": 0, "ttfb_ms": 0.0, "total_s": 0.0, "error": "unexpected curl output"}
-    code, sz, spd, ttfb, total = parts[:5]
+        return unavailable | {"error": f"curl_exit_{proc.returncode}"}
+    try:
+        code, sz, spd, ttfb, total = proc.stdout.split()
+        size = int(sz)
+        speed, first, elapsed = map(float, (spd, ttfb, total))
+        if size < 0 or not all(math.isfinite(x) and x >= 0 for x in (speed, first, elapsed)):
+            raise ValueError("invalid metrics")
+    except ValueError:
+        return unavailable | {"error": "invalid_download_readings"}
+    if code != "200" or size == 0:
+        return unavailable | {"http_code": code, "error": "no_download"}
     return {
-        "ok": code == "200" and int(float(sz)) > 0,
+        "ok": True,
         "http_code": code,
-        "bytes": int(float(sz)),
-        "mbps": round(float(spd) * 8.0 / 1_000_000.0, 2),
-        "ttfb_ms": round(float(ttfb) * 1000.0, 1),
-        "total_s": round(float(total), 2),
+        "bytes": size,
+        "mbps": round(speed * 8.0 / 1_000_000.0, 2),
+        "ttfb_ms": round(first * 1000.0, 1),
+        "total_s": round(elapsed, 2),
     }
 
 

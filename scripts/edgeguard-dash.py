@@ -243,6 +243,7 @@ def audit_connections(connections_payload: dict[str, Any], ai_domains: list[str]
     conns = connections_payload.get("connections") or []
     ai_protected: list[dict[str, str]] = []
     ai_leaks: list[dict[str, str]] = []
+    ai_unknown: list[dict[str, str]] = []
     total_tcp = 0
     total_udp = 0
 
@@ -257,7 +258,8 @@ def audit_connections(connections_payload: dict[str, Any], ai_domains: list[str]
             total_udp += 1
 
         host = str(meta.get("host") or meta.get("sniffHost") or "").strip().lower()
-        chains = [str(ch) for ch in (c.get("chains") or [])]
+        route = c.get("chains")
+        chains = [ch.strip() for ch in route if isinstance(ch, str) and ch.strip()] if isinstance(route, list) else []
         rule = str(c.get("rule", ""))
         proc = str(meta.get("process") or "")
 
@@ -272,6 +274,8 @@ def audit_connections(connections_payload: dict[str, Any], ai_domains: list[str]
             }
             if is_direct:
                 ai_leaks.append(item)
+            elif not chains:
+                ai_unknown.append(item)
             else:
                 ai_protected.append(item)
 
@@ -283,8 +287,10 @@ def audit_connections(connections_payload: dict[str, Any], ai_domains: list[str]
         "download_total_mb": round(float(connections_payload.get("downloadTotal", 0)) / 1_048_576.0, 2),
         "ai_protected_count": len(ai_protected),
         "ai_leak_count": len(ai_leaks),
+        "ai_unknown_count": len(ai_unknown),
         "ai_protected": ai_protected[:25],
         "ai_leaks": ai_leaks[:25],
+        "ai_unknown": ai_unknown[:25],
     }
 
 
@@ -528,7 +534,8 @@ def render_tui(snap: dict[str, Any], audit: dict[str, Any] | None = None) -> str
                     f"    - {nname:<24} [{ninfo['type']:<10}] alive={ninfo['alive']} delay={ninfo['delay_ms']}ms"
                 )
         tr = snap.get("traffic", {})
-        leak_banner = "CLEAN (0 leaks)" if tr.get("ai_leak_count", 0) == 0 else f"ALERT! {tr['ai_leak_count']} AI LEAK(S)!"
+        unknown = tr.get("ai_unknown_count", 0)
+        leak_banner = f"{tr.get('ai_leak_count', 0)} direct connection(s) observed; {unknown} routes unknown"
         lines.append(
             f"  Live Traffic : {tr.get('connections_total', 0)} conns "
             f"(TCP={tr.get('tcp_count', 0)}, UDP={tr.get('udp_count', 0)}) | "
@@ -586,17 +593,23 @@ def build_dashboard_html(csrf_token: str) -> str:
   th, td {{ text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(255,255,255,.06); }}
   th {{ color: var(--muted); font-weight: 600; }}
   footer {{ color: var(--muted); font-size: .8rem; margin-top: 18px; text-align: center; }}
+  @media (max-width: 560px) {{
+    body {{ padding: 16px; }}
+    #aiTable th:nth-child(n+4), #aiTable td:nth-child(n+4) {{ display: none; }}
+    #aiTable td:nth-child(2) {{ overflow-wrap: anywhere; }}
+    #aiTable .pill {{ white-space: nowrap; }}
+  }}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div>
-      <h1>EdgeGuard-Proxy 本地零泄露诊断看板</h1>
+    <h1>EdgeGuard-Proxy 本地诊断看板</h1>
       <div class="sub mono" id="meta">正在连接本地代理内核...</div>
     </div>
     <div>
-      <button id="auditBtn" onclick="runAudit()">运行零泄露全维度体检</button>
+      <button id="auditBtn" onclick="runAudit()">运行网络自检</button>
     </div>
   </header>
 
@@ -610,26 +623,33 @@ def build_dashboard_html(csrf_token: str) -> str:
       <div id="nodes">加载中...</div>
     </div>
     <div class="card">
-      <h2>实时流量与 AI 零泄露审计</h2>
+      <h2>实时流量与连接状态</h2>
       <div id="traffic">加载中...</div>
     </div>
   </div>
 
   <div class="card" style="margin-bottom:18px">
-    <h2>即时零泄露自检报告（FakeIP / 出口 / IPv6 / STUN）</h2>
-    <div id="auditBox" class="sub">点击右上角按钮执行本地自检（100% 离线计算，不上传任何隐私数据）。</div>
+    <h2>自检报告（FakeIP / 出口 / IPv6 / STUN）</h2>
+    <div id="auditBox" class="sub">状态页只读取本机控制器。运行网络自检会向 DNS、HTTPS 和 STUN 测试端点发起请求。</div>
   </div>
 
   <div class="card">
-    <h2>当前活跃 AI / 风控连接审计（77 域实时监测）</h2>
+    <h2>项目规则命中的活跃连接</h2>
     <div id="aiTable" class="sub">加载中...</div>
   </div>
 
-  <footer>100% 离线本地回环（127.0.0.1）· 零外部 CDN · 每 5 秒自动刷新</footer>
+  <footer>网页由本机回环地址提供 · 每 5 秒刷新控制器状态</footer>
 </div>
 <script>
 const CSRF_TOKEN = "{safe_token}";
 function esc(s) {{ return String(s).replace(/[&<>"']/g, m => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}})[m]); }}
+
+function clearReadings() {{
+  document.getElementById("groups").textContent = "未取得本地内核状态";
+  document.getElementById("nodes").textContent = "-";
+  document.getElementById("traffic").textContent = "-";
+  document.getElementById("aiTable").textContent = "连接数据暂不可用";
+}}
 
 async function refresh() {{
   try {{
@@ -638,9 +658,7 @@ async function refresh() {{
     const meta = document.getElementById("meta");
     if (!d.connected) {{
       meta.innerHTML = `<span class="pill bad">DISCONNECTED</span> ${{esc(d.error || d.endpoint)}}`;
-      document.getElementById("groups").textContent = "未检测到运行中的本地内核";
-      document.getElementById("nodes").textContent = "-";
-      document.getElementById("traffic").textContent = "-";
+      clearReadings();
       return;
     }}
     meta.innerHTML = `<span class="pill ok">CONNECTED</span> ${{esc(d.endpoint)}} · Core ${{esc(d.core_version)}} · Mode=${{esc(d.mode)}} · ${{esc(d.timestamp)}}`;
@@ -656,24 +674,27 @@ async function refresh() {{
       : `<div class="sub">暂无出站节点数据</div>`;
 
     const tr = d.traffic || {{}};
-    const leakBadge = tr.ai_leak_count === 0
-      ? `<span class="pill ok">0 LEAKS</span>`
-      : `<span class="pill bad">${{tr.ai_leak_count}} LEAK(S)</span>`;
+    const leakBadge = tr.ai_leak_count > 0
+      ? `<span class="pill bad">${{tr.ai_leak_count}} 条观察到直连</span>`
+      : `<span class="pill ${{tr.ai_unknown_count > 0 ? 'warn' : 'ok'}}">未观察到直连</span>`;
     document.getElementById("traffic").innerHTML = `
       <div class="kv"><span>AI 泄露审计</span><span>${{leakBadge}}</span></div>
-      <div class="kv"><span>受保护 AI 连接</span><span class="mono">${{tr.ai_protected_count || 0}}</span></div>
+      <div class="kv"><span>已识别非直连 / 路由未知</span><span class="mono">${{tr.ai_protected_count || 0}} / ${{tr.ai_unknown_count || 0}}</span></div>
       <div class="kv"><span>活跃总连接</span><span class="mono">${{tr.connections_total || 0}} (TCP ${{tr.tcp_count || 0}} / UDP ${{tr.udp_count || 0}})</span></div>
       <div class="kv"><span>累计下行 / 上行</span><span class="mono">${{tr.download_total_mb || 0}} MB / ${{tr.upload_total_mb || 0}} MB</span></div>`;
 
-    const rows = [...(tr.ai_leaks || []).map(x => ({{...x, leak: true}})), ...(tr.ai_protected || []).map(x => ({{...x, leak: false}}))];
+    const rows = [...(tr.ai_leaks || []).map(x => ({{...x, state: "直连", tone: "bad"}})),
+      ...(tr.ai_protected || []).map(x => ({{...x, state: "非直连", tone: "ok"}})),
+      ...(tr.ai_unknown || []).map(x => ({{...x, state: "未知", tone: "warn"}}))];
     if (!rows.length) {{
       document.getElementById("aiTable").innerHTML = `<div class="sub">当前暂无活跃的 AI / 风控域连接（打开 Claude / ChatGPT 页面后将实时展示）。</div>`;
     }} else {{
       document.getElementById("aiTable").innerHTML = `<table><thead><tr><th>状态</th><th>域名</th><th>链路</th><th>命中规则</th><th>进程</th></tr></thead><tbody>` +
-        rows.map(x => `<tr><td><span class="pill ${{x.leak ? 'bad' : 'ok'}}">${{x.leak ? 'LEAK' : 'SAFE'}}</span></td><td class="mono">${{esc(x.host)}}</td><td class="mono">${{esc(x.chains)}}</td><td class="mono">${{esc(x.rule)}}</td><td class="mono">${{esc(x.process || '-')}}</td></tr>`).join("") +
+        rows.map(x => `<tr><td><span class="pill ${{x.tone}}">${{x.state}}</span></td><td class="mono">${{esc(x.host)}}</td><td class="mono">${{esc(x.chains)}}</td><td class="mono">${{esc(x.rule)}}</td><td class="mono">${{esc(x.process || '-')}}</td></tr>`).join("") +
         `</tbody></table>`;
     }}
   }} catch (e) {{
+    clearReadings();
     document.getElementById("meta").textContent = "刷新失败: " + e;
   }}
 }}

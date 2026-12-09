@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from tests.cli_fixture import invoke
 from tests.test_install_server import find_bash
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +81,51 @@ class TestInstallSafety(unittest.TestCase):
                       adapted("proxy.example.com", "/stream", 10082),
                       adapted("proxy.example.com", "/stream", 10081, "file_server")):
             self.assertFalse(h.has_routes(wanted, wrong))
+
+    def test_managed_replacement_and_reuse_keep_the_correct_receipt(self):
+        h = self.helper()
+        src, live, receipt = (self.root / name for name in ("candidate", "Caddyfile", "receipt"))
+        live.write_bytes(b"old deployment\n")
+        src.write_bytes(b"candidate\n")
+        old, digest = (hashlib.sha256(f.read_bytes()).hexdigest() for f in (live, src))
+        with patch.object(h, "CADDYFILE", live), patch.object(h, "RECEIPT", receipt):
+            code, _, _ = invoke(h, "publish", src, "replace-managed", digest, "--old", old)
+            self.assertIsNone(code)
+            self.assertEqual(live.read_bytes(), b"candidate\n")
+            code, _, _ = invoke(h, "register", digest)
+            self.assertIsNone(code)
+            self.assertEqual(receipt.read_text("ascii").strip(), digest)
+            before = live.stat().st_mtime_ns
+            invoke(h, "publish", src, "reuse", digest)
+            self.assertEqual(live.stat().st_mtime_ns, before)
+            src.write_bytes(b"mixed package\n")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                invoke(h, "publish", src, "replace-managed", digest, "--old", digest)
+            self.assertEqual(live.read_bytes(), b"candidate\n")
+            self.assertEqual(receipt.read_text("ascii").strip(), digest)
+
+    def test_native_preflight_keeps_live_log_paths_out_of_validation(self):
+        h = self.helper()
+        src, scratch, live_log = (self.root / name for name in ("Caddyfile", "private", "site.log"))
+        src.write_text("fixture", encoding="utf-8")
+        scratch.mkdir()
+        live_log.write_text("original log", encoding="utf-8")
+        config = {"logging": {"logs": {"site": {"writer": {"output": "file", "filename": str(live_log)}}}},
+                  "apps": {"http": {"servers": {}}}}
+        adapted = subprocess.CompletedProcess([], 0, json.dumps(config).encode(), b"")
+        validated = subprocess.CompletedProcess([], 0, b"", b"")
+        with patch.object(h.subprocess, "run", side_effect=[adapted, validated]) as command:
+            code, _, _ = invoke(h, "validate", "caddy-fixture", src, scratch)
+        self.assertIsNone(code)
+        adapt_call, validate_call = command.call_args_list
+        self.assertIn(str(src), adapt_call.args[0])
+        run = validate_call.kwargs
+        staged = json.loads(run["input"])
+        self.assertEqual(staged["apps"], config["apps"])
+        log_target = Path(staged["logging"]["logs"]["site"]["writer"]["filename"])
+        self.assertTrue(log_target.is_relative_to(scratch))
+        self.assertEqual(Path(run["env"]["XDG_DATA_HOME"]).parent, scratch)
+        self.assertEqual(live_log.read_text("utf-8"), "original log")
 
     @unittest.skipUnless(find_bash(), "需要 Bash")
     def test_config_from_different_build_fails_before_any_host_write(self):

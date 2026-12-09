@@ -581,6 +581,7 @@ class EphemeralProfileServer:
 
         self._lock = threading.Lock()
         self.served_count = 0
+        self._in_flight = 0
         self.expired = False
         self._timer: threading.Timer | None = None
         self._httpd = self._build_httpd(port)
@@ -627,7 +628,7 @@ class EphemeralProfileServer:
                     self.send_error(404)
                     return
                 with owner._lock:
-                    if owner.served_count >= owner.max_downloads:
+                    if owner.served_count + owner._in_flight >= owner.max_downloads:
                         self.send_error(410)
                         return
                 self._send_common_headers(200, len(owner.payload))
@@ -637,10 +638,10 @@ class EphemeralProfileServer:
                     self.send_error(404)
                     return
                 with owner._lock:
-                    if owner.served_count >= owner.max_downloads:
+                    if owner.served_count + owner._in_flight >= owner.max_downloads:
                         self.send_error(410)
                         return
-                    owner.served_count += 1
+                    owner._in_flight += 1
 
                 completed = False
                 try:
@@ -649,16 +650,14 @@ class EphemeralProfileServer:
                     self.wfile.flush()
                     completed = True
                 except (BrokenPipeError, ConnectionResetError, OSError):
-                    # Aborted transfer must NOT consume the one-time slot or wedge the server.
+                    pass
+                finally:
+                    # 已预留的名额需要等响应写完才计为送达；中断时释放名额。
                     with owner._lock:
-                        if owner.served_count > 0:
-                            owner.served_count -= 1
-                    return
-
-                should_shutdown = False
-                with owner._lock:
-                    if completed and owner.served_count >= owner.max_downloads:
-                        should_shutdown = True
+                        owner._in_flight -= 1
+                        if completed:
+                            owner.served_count += 1
+                        should_shutdown = owner.served_count == owner.max_downloads
 
                 if should_shutdown:
                     # Brief drain grace so mobile clients receive a clean TCP FIN before process exit.
@@ -787,7 +786,7 @@ def main() -> int:
     if len(candidates) > 1 and not args.bind:
         print(f"  Other NICs   : {', '.join(candidates[1:])} (pass `--bind <ip>` if your phone is on another subnet)")
     print(f"  Security     : 192-bit one-time token | max_downloads={server.max_downloads} | auto-destroy={server.timeout_sec}s")
-    print(f"  QR Payload   : {'clash:// deep-link' if args.clash_scheme else 'direct HTTP YAML URL'}")
+    print(f"  QR Payload   : {'clash:// deep-link' if args.clash_scheme else 'direct HTTP profile URL'}")
     if ascii_auto_fallback:
         print("  Terminal     : Auto-switched to ASCII QR because current console encoding cannot render Unicode blocks.")
     print()
