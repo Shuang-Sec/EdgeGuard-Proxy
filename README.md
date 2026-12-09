@@ -75,7 +75,9 @@ flowchart LR
 python3 scripts/init-wizard.py
 ~~~
 
-在向导中填写真实 IPv4 和域名，传输方式选择 `ws`，输出在 `dist/`。也可以复制 [`.env.example`](.env.example) 为 `.env`，填写 `VPS_IP` 和 `PROXY_DOMAIN`，再执行 `python3 scripts/render-configs.py --save-secrets`。生成的凭据在重复渲染时应继续复用；请私下备份 `.env`，不要提交或公开 `.env`、`dist/` 和客户端二维码。
+在向导中填写真实 IPv4 和域名，传输方式选择 `ws`，按提示生成到 `dist/`。用同一 IPv4 和域名重新运行时，可沿用已有密码、UUID 和路径。若向导提示输出目录含手工改动或其他文件，用 `--output-dir` 选择新的空目录，并在后续命令中替换 `dist/`。
+
+也可以复制 [`.env.example`](.env.example) 为 `.env`，填写 `VPS_IP` 和 `PROXY_DOMAIN`，再执行 `python3 scripts/render-configs.py --save-secrets`。请私下备份 `.env`，不要提交或公开 `.env`、`dist/` 和客户端二维码。
 
 ### 2. 部署到 VPS
 

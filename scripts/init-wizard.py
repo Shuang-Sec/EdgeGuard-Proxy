@@ -19,14 +19,14 @@ import ipaddress
 import os
 import re
 import secrets
-import shutil
-import stat
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
+CREDENTIALS = ("HY2_PASSWORD", "XRAY_UUID", "WS_PATH")
 
 DOMAIN_LABEL_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
 
@@ -196,6 +196,9 @@ def run_wizard(
     print_fn("=== EdgeGuard-Proxy Interactive Setup Wizard ===")
     print_fn("Creates a local `.env` (gitignored) with safe Brutal caps and random secrets.\n")
 
+    original = None
+    previous = {}
+    renderer = None
     if env_path.exists():
         overwrite = _prompt_yes_no(
             f"Existing `{env_path}` found. Back it up and overwrite?",
@@ -206,9 +209,9 @@ def run_wizard(
         if not overwrite:
             print_fn("Aborted. Existing `.env` was left untouched.")
             return {}
-        backup = env_path.with_name(f"{env_path.name}.bak-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}")
-        shutil.copy2(env_path, backup)
-        print_fn(f"  Backed up existing config to: {backup}")
+        original = env_path.read_bytes()
+        renderer = _load_render_module()
+        previous = renderer.parse_env_file(env_path)
 
     print_fn("\n[Step 1/5] VPS Endpoint & Domain")
     vps_ip = _prompt_validated(
@@ -301,20 +304,16 @@ def run_wizard(
     xray_local_port = _prompt_int("  Xray local loopback port (127.0.0.1 only)", 28443, 1024, 65535, input_fn, print_fn)
 
     print_fn("\n[Step 5/5] Credentials & Rendering")
-    auto_secrets = _prompt_yes_no(
-        "  Auto-generate high-entropy HY2_PASSWORD, XRAY_UUID & hidden path now?",
-        True,
-        input_fn,
-        print_fn,
-    )
-    if auto_secrets:
-        hy2_password = secrets.token_hex(32)
-        xray_uuid = str(uuid.uuid4())
-        ws_path = f"/edge-sync-{secrets.token_hex(10)}"
+    same_node = previous.get("VPS_IP") == vps_ip and previous.get("PROXY_DOMAIN", "").lower() == proxy_domain
+    can_reuse = same_node and all(previous.get(key) for key in CREDENTIALS)
+    if can_reuse and _prompt_yes_no("  Reuse the existing node credentials?", True, input_fn, print_fn):
+        credentials = {key: previous[key] for key in CREDENTIALS}
+    elif _prompt_yes_no("  Auto-generate high-entropy HY2_PASSWORD, XRAY_UUID & hidden path now?",
+                        True, input_fn, print_fn):
+        credentials = {"HY2_PASSWORD": secrets.token_hex(32), "XRAY_UUID": str(uuid.uuid4()),
+                       "WS_PATH": f"/edge-sync-{secrets.token_hex(10)}"}
     else:
-        hy2_password = ""
-        xray_uuid = ""
-        ws_path = ""
+        credentials = dict.fromkeys(CREDENTIALS, "")
 
     cfg = {
         "VPS_IP": vps_ip,
@@ -333,43 +332,45 @@ def run_wizard(
         "PC_DOWN_MBPS": str(rec["PC_DOWN_MBPS"]),
         "MOBILE_UP_MBPS": str(rec["MOBILE_UP_MBPS"]),
         "MOBILE_DOWN_MBPS": str(rec["MOBILE_DOWN_MBPS"]),
-        "HY2_PASSWORD": hy2_password,
-        "XRAY_UUID": xray_uuid,
-        "WS_PATH": ws_path,
+        **credentials,
     }
 
-    env_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(env_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(format_env_content(cfg))
-    if os.name != "nt":
-        os.chmod(env_path, stat.S_IRUSR | stat.S_IWUSR)
-    print_fn(f"\n[OK] Wrote local configuration to: {env_path}")
+    ready_to_render = bool(credentials["HY2_PASSWORD"])
+    render_now = (not skip_render and ready_to_render and _prompt_yes_no(
+        "  Render server & cross-platform client configs now?", True, input_fn, print_fn))
+    with_cn_games = render_now and _prompt_yes_no(
+        "  Include optional Windows CN games / ACE / UU Remote direct rules?", False, input_fn, print_fn)
 
-    if not skip_render and not auto_secrets:
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    # 输入结束前不碰旧配置；先让渲染器确认输出目录归属，再原子地替换 .env。
+    with tempfile.NamedTemporaryFile(dir=env_path.parent, prefix=".edgeguard-settings-", suffix=".bak",
+                                     mode="w", encoding="utf-8", newline="\n", delete=False) as stream:
+        staged = Path(stream.name)
+        try:
+            stream.write(format_env_content(cfg))
+            stream.close()
+            current = env_path.read_bytes() if env_path.exists() else None
+            if current != original:
+                raise ValueError("The settings changed while the wizard was open; run again to review them.")
+            if render_now:
+                (renderer or _load_render_module()).render_all(cfg, output_dir, with_cn_games=with_cn_games)
+            if original is not None:
+                prefix = f"{env_path.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}-"
+                with tempfile.NamedTemporaryFile(dir=env_path.parent, prefix=prefix, delete=False) as backup:
+                    backup.write(original)
+                print_fn(f"  Backed up existing config to: {backup.name}")
+            os.replace(staged, env_path)
+        finally:
+            stream.close()
+            staged.unlink(missing_ok=True)
+
+    print_fn(f"\n[OK] Wrote local configuration to: {env_path}")
+    if not skip_render and not ready_to_render:
         print_fn("  Credentials were left blank by request. Edit `.env` with your custom secrets, then run:")
         print_fn("    python3 scripts/render-configs.py --save-secrets")
-    elif not skip_render:
-        render_now = _prompt_yes_no("  Render server & cross-platform client configs into `dist/` now?", True, input_fn, print_fn)
-        if render_now:
-            with_cn_games = _prompt_yes_no(
-                "  Include optional Windows CN games / ACE / UU Remote direct rules?",
-                False,
-                input_fn,
-                print_fn,
-            )
-            render_mod = _load_render_module()
-            render_mod.render_all(
-                raw_cfg=render_mod.parse_env_file(env_path),
-                out_dir=output_dir,
-                with_cn_games=with_cn_games,
-                is_example=False,
-                save_secrets_env=env_path,
-            )
-            print_fn(f"\n[OK] Rendered server + 5 client platforms into: {output_dir}")
-            print_fn("  Next steps:")
-            print_fn("    1) Deploy VPS : sudo bash scripts/install-server.sh --dist-dir ./dist/server [--with-monitoring]")
-            print_fn("    2) Import iOS : python3 scripts/lan-qr-share.py --profile ios")
-            print_fn("    3) Import And : python3 scripts/lan-qr-share.py --profile android")
+    if render_now:
+        print_fn(f"\n[OK] Rendered server + 5 client platforms into: {output_dir}")
+        print_fn("  Continue with the deployment and client import steps in README.md.")
 
     return cfg
 
@@ -386,6 +387,12 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nAborted by user.")
         return 130
+    except EOFError:
+        print("\nSetup input ended before all choices were made.", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(f"Setup failed: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

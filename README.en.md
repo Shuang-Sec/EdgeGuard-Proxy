@@ -75,7 +75,9 @@ This guide uses **one VPS and the default WebSocket fallback**. Start from the c
 python3 scripts/init-wizard.py
 ~~~
 
-Enter your actual IPv4 address and hostname, then select `ws`. The wizard writes the generated files to `dist/`. To configure it by hand, copy [`.env.example`](.env.example) to `.env`, set `VPS_IP` and `PROXY_DOMAIN`, and run `python3 scripts/render-configs.py --save-secrets`. Back up `.env` privately so you can reuse the same credentials when regenerating configs. Keep `.env`, `dist/`, and client QR codes out of public repositories and posts.
+Enter your actual IPv4 address and hostname, select `ws`, and accept the prompt to generate files in `dist/`. When you revisit the same IPv4 address and hostname, you can reuse the existing password, UUID, and path. If the wizard reports local edits or other files in the output directory, use `--output-dir` to select a new empty directory and substitute it for `dist/` in the following commands.
+
+To configure it by hand, copy [`.env.example`](.env.example) to `.env`, set `VPS_IP` and `PROXY_DOMAIN`, and run `python3 scripts/render-configs.py --save-secrets`. Back up `.env` privately. Keep `.env`, `dist/`, and client QR codes out of public repositories and posts.
 
 ### 2. Deploy to the VPS
 

@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -20,6 +22,68 @@ wiz_mod = load_module("init_wizard", "scripts/init-wizard.py")
 
 
 class TestInitWizard(unittest.TestCase):
+    def run_cli(self, folder, answers):
+        env = folder / ".env"
+        out = folder / "dist"
+        args = [sys.executable, "-B", str(ROOT / "scripts/init-wizard.py"), "--env", str(env), "--output-dir", str(out)]
+        process = subprocess.run(args, cwd=ROOT, input="\n".join([*answers, ""]), capture_output=True,
+                                 encoding="utf-8", errors="replace", timeout=30)
+        return process, env, out
+
+    def test_revisiting_same_node_preserves_client_credentials_and_updates_the_generated_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            original = (
+                "VPS_IP=203.0.113.55\nPROXY_DOMAIN=edge.example.com\n"
+                "HY2_PASSWORD=fixture-key-keep\nXRAY_UUID=11111111-2222-3333-4444-555555555555\nWS_PATH=/known-path\n"
+            )
+            (folder / ".env").write_text(original, encoding="utf-8")
+            answers = ["yes", "203.0.113.55", "edge.example.com", "", "ws", "240", "50", "500",
+                       "yes", "", "", "", "", "", "", "yes", "no"]
+            process, env, dist = self.run_cli(folder, answers)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            self.assertIn("reuse", process.stdout.lower())
+            self.assertNotIn("fixture-key-keep", process.stdout)
+            self.assertIn("HY2_PASSWORD=fixture-key-keep", env.read_text("utf-8"))
+            self.assertIn("PC_DOWN_MBPS=120", env.read_text("utf-8"))
+            self.assertIn("WS_PATH=/known-path", env.read_text("utf-8"))
+            backups = list(folder.glob(".env.bak-*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text("utf-8"), original)
+            profile = json.loads((dist / "server/xray/config.json").read_text("utf-8"))
+            self.assertEqual(profile["inbounds"][0]["settings"]["clients"][0]["id"],
+                             "11111111-2222-3333-4444-555555555555")
+
+    def test_unmanaged_dist_stops_setup_without_replacing_the_previous_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = folder / ".env"
+            original = b"# previous setup\n"
+            env.write_bytes(original)
+            (folder / "dist").mkdir()
+            notes = folder / "dist" / "keep.txt"
+            notes.write_bytes(b"operator artifact\n")
+            answers = ["yes", "203.0.113.55", "edge.example.com", "", "", "", "", "",
+                       "", "", "", "", "", "", "yes", "yes", "no"]
+            process, _, _ = self.run_cli(folder, answers)
+            self.assertEqual(process.returncode, 2)
+            self.assertIn("new empty directory", process.stderr)
+            self.assertNotIn("Traceback", process.stderr)
+            self.assertEqual(env.read_bytes(), original)
+            self.assertEqual(notes.read_bytes(), b"operator artifact\n")
+
+    def test_ended_input_leaves_original_env_and_no_incomplete_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env = folder / ".env"
+            env.write_bytes(b"# previous setup\n")
+            process, _, dist = self.run_cli(folder, ["yes"])
+            self.assertEqual(process.returncode, 2)
+            self.assertIn("input ended", process.stderr.lower())
+            self.assertEqual(env.read_bytes(), b"# previous setup\n")
+            self.assertFalse(dist.exists())
+            self.assertEqual(list(folder.glob(".env.bak-*")), [])
+
     def test_validators_accept_and_reject_edge_cases(self):
         self.assertEqual(wiz_mod.validate_ipv4("203.0.113.10"), "203.0.113.10")
         for bad_ip in ("", "2001:db8::1", "999.1.1.1", "proxy.example.com"):
