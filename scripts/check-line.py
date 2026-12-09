@@ -24,8 +24,9 @@ import yaml
 
 ROUTES = ("direct", "udp", "tcp")
 NODE_PAIRS = {
-    "primary": ("Primary-Hysteria2", "Fallback-VLESS-TCP443"),
-    "backup": ("Backup-Node-Hysteria2", "Backup-Node-VLESS-TCP443"),
+    # 移动端模板的主 UDP 节点使用端口跳跃，固定端口条目不代表备用 VPS。
+    "primary": (("Primary-Hysteria2", "Primary-Hy2-PortHop"), ("Fallback-VLESS-TCP443",)),
+    "backup": (("Backup-Node-Hysteria2",), ("Backup-Node-VLESS-TCP443",)),
 }
 ROUTE_LABELS = {"direct": "直连", "udp": "Hysteria 2 / UDP", "tcp": "VLESS / TCP"}
 SIGNALS = {
@@ -61,10 +62,9 @@ def prepare_profile(profile: dict, node: str, ports: dict) -> tuple[dict, str]:
     proxies = profile.get("proxies") if isinstance(profile, dict) else None
     if not isinstance(proxies, list) or not all(isinstance(p, dict) for p in proxies):
         raise ValueError("需要 EdgeGuard 直接生成、内含 proxies 的 Mihomo YAML。")
-    names = NODE_PAIRS[node]
     selected = []
-    for name, kind in zip(names, ("hysteria2", "vless")):
-        matches = [p for p in proxies if p.get("name") == name]
+    for aliases, kind in zip(NODE_PAIRS[node], ("hysteria2", "vless")):
+        matches = [p for p in proxies if p.get("name") in aliases]
         if len(matches) != 1 or matches[0].get("type") != kind:
             raise ValueError("选中的节点缺少唯一的 Hysteria 2 / VLESS 后备通道。")
         spec = matches[0]
@@ -83,8 +83,8 @@ def prepare_profile(profile: dict, node: str, ports: dict) -> tuple[dict, str]:
         "proxies": selected,
         "listeners": [
             {"name": "edgeguard-line-" + route, "type": "mixed", "listen": "127.0.0.1",
-             "port": ports[route], "proxy": name, "udp": False}
-            for route, name in zip(("udp", "tcp"), names)
+             "port": ports[route], "proxy": proxy["name"], "udp": False}
+            for route, proxy in zip(("udp", "tcp"), selected)
         ],
         # 如果核心没有应用入口选路，拒绝转发，防止成功请求被误当成固定通道。
         "rules": ["MATCH,REJECT"],

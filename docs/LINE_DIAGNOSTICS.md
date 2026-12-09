@@ -5,7 +5,7 @@
 ## 开始前
 
 - 使用本分支的脚本，准备 Python 3、PyYAML（在 Python 环境运行 `python3 -m pip install PyYAML`）、curl，以及已经安装的 Mihomo 核心。若 `mihomo` 不在 PATH，用 `--mihomo` 指定核心的可执行文件。
-- 用现有生成配置的 Mihomo YAML，例如 `dist/client/windows-clash-verge/profile.yaml`；无需重新生成或导入。支持 EdgeGuard 生成的主、备节点命名，VLESS 后备可为 WebSocket 或 XHTTP。指定 `--node backup` 时，两条通道均固定在同一备用 VPS。
+- 用现有生成配置的 Mihomo YAML，例如 `dist/client/windows-clash-verge/profile.yaml`；公开 `v3.0.0` 的桌面和移动端 YAML 无需重新生成或导入。移动端配置会保留主 UDP 节点的端口跳跃；用另一台机器读取这份 YAML 时，测到的是执行脚本的机器和网络。VLESS 后备可为 WebSocket 或 XHTTP。指定 `--node backup` 时，两条通道均固定在同一备用 VPS；移动端同机的固定端口条目不算备用 VPS。
 - 选择自己管理、三条路径都可访问的 HTTPS 小响应（不超过 128 KiB），证书受信，最好不需要登录。把示例域名换成真实的目标；`--status 204` 可测返回 204 的健康端点。跟随跳转会改变测量目标，因此脚本不会跟随。避免使用包含登录信息或访问令牌的 URL。
 - 「直连」只禁用 curl 的显式代理。系统 VPN、TUN、DNS 或透明路由仍可能影响它及临时核心。若要对比真正的本机外网直连，在能保持相同网络条件时临时停用系统 VPN、TUN 后再采样；报告中说明这一点。
 

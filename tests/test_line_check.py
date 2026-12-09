@@ -60,6 +60,22 @@ class LineCheck(unittest.TestCase):
         self.assertEqual(isolated["rules"], ["MATCH,REJECT"])
         self.assertTrue({"tun", "external-controller", "secret", "proxy-groups", "mixed-port"}.isdisjoint(isolated))
 
+    def test_mobile_profile_pins_port_hopping_and_rejects_ambiguous_primary(self):
+        cfg = profile()
+        udp = cfg["proxies"][0]
+        udp.update(name="Primary-Hy2-PortHop", ports="24000-25000")
+        cfg["proxies"].append(dict(udp, name="Backup-Hy2-FixedPort", ports=""))
+        ports = {"udp": 32481, "tcp": 32482}
+        result, transport = self.cli.prepare_profile(cfg, "primary", ports)
+        self.assertEqual(transport, "ws")
+        self.assertEqual(result["listeners"][0]["proxy"], "Primary-Hy2-PortHop")
+        self.assertEqual(result["proxies"][0]["ports"], "24000-25000")
+        with self.assertRaises(ValueError):
+            self.cli.prepare_profile(cfg, "backup", ports)
+        cfg["proxies"].append(dict(udp, name="Primary-Hysteria2"))
+        with self.assertRaises(ValueError):
+            self.cli.prepare_profile(cfg, "primary", ports)
+
     def test_missing_duplicated_insecure_or_different_host_nodes_fail_before_probe(self):
         for problem in ("missing", "duplicate", "insecure", "different", "detour"):
             with self.subTest(problem=problem):
