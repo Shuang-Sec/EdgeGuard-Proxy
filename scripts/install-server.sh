@@ -292,7 +292,8 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 command -v flock >/dev/null || fail "Install util-linux (flock) first."
-exec 9>/run/lock/edgeguard-proxy.install
+INSTALL_LOCK="/run/lock/edgeguard-proxy.install"
+exec 9>"$INSTALL_LOCK"
 flock -n 9 || fail "Another EdgeGuard install is in progress."
 STAGING="$(mktemp -d /var/tmp/edgeguard-install.XXXXXXXX)"
 BACKUP_ID=""
@@ -517,4 +518,4 @@ if [[ "$CADDY_ACTION" != "preserve" ]]; then
 fi
 FINISHED=1
 echo "Service checks passed. Validate both client paths; systemd status does not verify forwarding."
-echo "Rollback: sudo python3 $STATE_DIR/backups/$BACKUP_ID/restore.py restore $BACKUP_ID"
+echo "Rollback: sudo flock -n $INSTALL_LOCK python3 $STATE_DIR/backups/$BACKUP_ID/restore.py restore $BACKUP_ID"

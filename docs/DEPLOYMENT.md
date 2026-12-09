@@ -92,6 +92,8 @@ sudo bash install-server.sh --dist-dir ./server --with-monitoring
 
 在维护窗口备份生效的 Caddy 配置，把生成的 `server/caddy/edgeguard-site-snippet.caddy` 合并到现有站点配置。用 Caddy 检查并按原运维方式加载，确认原站点仍可访问。共享预检检查服务是否活动、磁盘配置能否适配，以及域名、匹配条件和反代上游是否包含所需路由。正式安装保留 Caddyfile、运行实例和既有 Caddy 日志权限。仍须发起真实客户端请求来验证已加载的路由：
 
+正式安装前，确认该域名的证书已签发，且 Caddy 将 `<域名>.crt` 与 `<域名>.key` 保存在标准目录 `/var/lib/caddy/.local/share/caddy/certificates/` 下。Hysteria 2 的同步脚本只从该目录读取；共享预检通过不表示证书已就绪。自备证书或自定义存储不能直接使用这一安装路径。找不到证书时，正式安装会在同步等待结束后尝试回退。
+
 ```bash
 sudo bash install-server.sh --dist-dir ./server --use-existing-caddy --dry-run
 sudo bash install-server.sh --dist-dir ./server --use-existing-caddy
@@ -109,11 +111,12 @@ sudo cat /var/lib/edgeguard-proxy/release-info.txt
 
 1. 保留原 `.env`、生效配置与可工作的客户端配置。在维护窗口用候选代码渲染到单独目录，先跑预检，并记录原站点与两条通道的测试结果。
 2. 正式安装先在暂存区检查 Caddy 和 Xray 候选配置，再把受管文件、受管内核参数及相关服务状态写入 root 私有的 `/var/lib/edgeguard-proxy/backups/<ID>/`。检查失败若发生在已有快照之后，安装器会尝试自动恢复并打印结果；遇到 `Automatic recovery incomplete` 请先查看本机快照和日志，避免重复覆盖。
-3. 人工回退可直接复制安装器最后打印的命令；即使上传目录已清理，恢复助手也在快照里。下面的 ID 由操作者输入，取自本次安装输出的 `Snapshot:`：
+3. 人工回退可复制安装器最后打印的命令；它与安装共用同一把锁，锁已被占用时立即退出。即使上传目录已清理，恢复助手也在快照里。下面的 ID 由操作者输入，取自本次安装输出的 `Snapshot:`：
 
    ```bash
    read -r -p 'Snapshot ID: ' snapshot_id
-   sudo python3 "/var/lib/edgeguard-proxy/backups/$snapshot_id/restore.py" restore "$snapshot_id"
+   sudo flock -n /run/lock/edgeguard-proxy.install \
+       python3 "/var/lib/edgeguard-proxy/backups/$snapshot_id/restore.py" restore "$snapshot_id"
    ```
 
 4. 回退后核对原站点、服务状态、两条固定通道的真实 HTTPS 响应。共享模式的快照不接管 Caddy；在独占模式下，若需保留之后手工修改的 Caddyfile 和 Caddy 服务状态，恢复命令可加 `--keep-caddyfile`。
