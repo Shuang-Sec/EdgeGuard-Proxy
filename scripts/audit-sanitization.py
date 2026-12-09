@@ -115,7 +115,9 @@ def scan_text(label: str, text: str, findings: list[str], allow_git_hashes: bool
                 findings.append(f"{label}:{lineno}: Local user home path `{m}`")
 
         # 6. Email addresses (only allow GitHub noreply, example.com/org, and sing-box `.srs` rule-set filenames like `geosite-apple@cn.srs`)
-        for m in EMAIL_RE.findall(line):
+        # diff 的十字/减号是行标记，不能把 Python 装饰器误认成以标记为用户名的邮箱。
+        email_text = line[1:] if allow_git_hashes and line[:1] in ("+", "-", " ") else line
+        for m in EMAIL_RE.findall(email_text):
             low = m.lower()
             if not (
                 low.endswith("@users.noreply.github.com")

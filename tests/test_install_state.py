@@ -415,11 +415,16 @@ class TestInstallState(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertNotEqual(self.mod.main(["snapshot", "--bundle", str(self.bundle)]), 0)
             constructor.assert_not_called()
+        # 快照以测试进程的真实 uid 创建；只在 CLI 权限分支模拟 root，文件归属仍由真实快照验证。
+        ident = self.take()
         out = io.StringIO()
         with patch.object(self.mod.os, "geteuid", return_value=0, create=True), \
                 patch.object(self.mod, "InstallState", return_value=self.store), \
+                patch.object(self.store, "snapshot", return_value=ident) as snapshot, \
                 contextlib.redirect_stdout(out):
             self.assertEqual(self.mod.main(["snapshot", "--bundle", str(self.bundle)]), 0)
+        snapshot.assert_called_once_with(self.bundle, shared_caddy=False, with_monitoring=False)
+        self.assertEqual(out.getvalue(), ident + "\n")
         self.assertRegex(out.getvalue(), r"\A[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}\n\Z")
 
 

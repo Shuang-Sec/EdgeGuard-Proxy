@@ -25,6 +25,14 @@ audit_mod = load_module("audit_sanitization", "scripts/audit-sanitization.py")
 
 
 class TestAuditSanitization(unittest.TestCase):
+    def test_diff_marker_is_not_an_email_local_part(self):
+        address = "maintainer" + "@private-domain.test"
+        lines = "\n".join(["+" + "@unittest.skipUnless(flag)", "-" + "@decorator.method", "+" + address])
+        findings = []
+        audit_mod.scan_text("git-history", lines, findings, allow_git_hashes=True)
+        self.assertEqual(len(findings), 1)
+        self.assertIn(address, findings[0])
+
     def test_direct_history_audit_rejects_an_export_without_git(self):
         # 源码压缩包仍可扫描当前文件，但不能声称已验证完整历史。
         with tempfile.TemporaryDirectory(dir=ROOT, prefix=".tmp-audit-export-") as tmp:
