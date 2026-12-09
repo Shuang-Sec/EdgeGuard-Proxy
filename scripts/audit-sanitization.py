@@ -12,6 +12,7 @@ Blocks accidental commits/releases containing:
 
 import argparse
 import ipaddress
+import os
 import re
 import subprocess
 import sys
@@ -53,12 +54,16 @@ ALLOWED_EXAMPLE_UUIDS = {
 IPV4_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?<!Chrome/)(?<!Edg/)(?<!Version/)\b(?:\d{1,3}\.){3}\d{1,3}\b")
 UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 HEX_SECRET_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+RELEASE_LOCK_PATH = "deploy/bare-metal.lock.tsv"
+RELEASE_LOCK_ROW = re.compile(
+    r"(?:caddy|hysteria|xray)\t(?:amd64|arm64)\tv\d+\.\d+\.\d+\t[a-f0-9]{64}"
+)
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 USER_PATH_RE = re.compile(r"(?:[A-Za-z]:\\Users\\|/Users/|/home/)[A-Za-z0-9_-][A-Za-z0-9._-]*", re.IGNORECASE)
 TOKEN_RE = re.compile(r"(?:(?:gho_|ghp_|github_pat_|sk-ant-)[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 
 SKIP_DIRS = {".git", "dist", "__pycache__", ".tmp-ci-dist"}
-LF_EXTENSIONS = {".sh", ".py", ".yaml", ".yml", ".json", ".conf", ".service", ".timer", ".tmpl", ".md", ".html", ".txt"}
+LF_EXTENSIONS = {".sh", ".py", ".yaml", ".yml", ".json", ".conf", ".service", ".timer", ".tmpl", ".md", ".html", ".txt", ".tsv"}
 
 
 def ip_is_allowed(ip_str: str) -> bool:
@@ -72,7 +77,13 @@ def ip_is_allowed(ip_str: str) -> bool:
 
 
 def scan_text(label: str, text: str, findings: list[str], allow_git_hashes: bool = False) -> None:
+    history_lock = False
     for lineno, line in enumerate(text.splitlines(), 1):
+        if allow_git_hashes:
+            if line.startswith("commit "):
+                history_lock = False
+            elif line.startswith("diff --git "):
+                history_lock = line == f"diff --git a/{RELEASE_LOCK_PATH} b/{RELEASE_LOCK_PATH}"
         # 1. IPv4 check
         for m in IPV4_RE.findall(line):
             if not ip_is_allowed(m):
@@ -83,8 +94,12 @@ def scan_text(label: str, text: str, findings: list[str], allow_git_hashes: bool
             if m.lower() not in ALLOWED_EXAMPLE_UUIDS:
                 findings.append(f"{label}:{lineno}: Potential real UUID `{m}`")
 
-        # 3. High-entropy hex secrets (skip git commit lines when scanning git log)
-        if not (allow_git_hashes and (line.startswith("commit ") or line.startswith("index "))):
+        # 只放行指定锁文件中符合完整格式的公开摘要，不放行其中其它行。
+        lock_row = (
+            label == RELEASE_LOCK_PATH and RELEASE_LOCK_ROW.fullmatch(line)
+            or history_lock and line[:1] in (" ", "-", "+") and RELEASE_LOCK_ROW.fullmatch(line[1:])
+        )
+        if not lock_row and not (allow_git_hashes and (line.startswith("commit ") or line.startswith("index "))):
             for m in HEX_SECRET_RE.findall(line):
                 findings.append(f"{label}:{lineno}: Potential 32+ hex secret `{m[:12]}...`")
 
@@ -122,6 +137,34 @@ def iter_repo_files() -> list[Path]:
     return files
 
 
+def audit_history(findings: list[str]) -> None:
+    """直接调用、Make 和综合验收入口都只能对实际可读取的本地完整历史报通过。"""
+    if not (ROOT / ".git").exists():
+        findings.append("完整历史需要 Git 检出；源码压缩包请省略 --check-git-history 仅检查当前文件。")
+        return
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=True,
+                              encoding="utf-8", errors="replace", env=env, timeout=120).stdout
+
+    try:
+        if git("rev-parse", "--is-shallow-repository").strip() != "false":
+            findings.append("浅克隆不能验证完整历史。")
+            return
+        git("rev-parse", "--verify", "HEAD")
+        git("rev-list", "--objects", "--all", "--missing=error", "--quiet")
+        authors = git("log", "--all", "--format=%H %an <%ae>")
+        changes = git("log", "--all", "--no-ext-diff", "--no-textconv", "-p")
+    except (OSError, subprocess.SubprocessError):
+        findings.append("无法完整读取本地 Git 历史；请核对 Git、引用和对象是否齐全。")
+        return
+    for author in authors.splitlines():
+        if author.strip() and not author.endswith("@users.noreply.github.com>"):
+            findings.append("git-author: Non-noreply commit author at " + author[:12])
+    scan_text("git-history", changes, findings, allow_git_hashes=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Audit EdgeGuard-Proxy for privacy leaks and encoding hygiene")
     parser.add_argument("--check-git-history", action="store_true", help="Also scan full git log -p and commit authors")
@@ -146,26 +189,8 @@ def main() -> int:
         scan_text(rel, text, findings, allow_git_hashes=False)
 
     # 2. Optional full git history + commit author scan
-    if args.check_git_history and (ROOT / ".git").exists():
-        log_authors = subprocess.run(
-            ["git", "-C", str(ROOT), "log", "--all", "--format=%H %an <%ae>"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-        for line in log_authors.stdout.splitlines():
-            if not line.strip():
-                continue
-            if "@users.noreply.github.com>" not in line:
-                findings.append(f"git-author: Non-noreply commit author `{line}`")
-
-        log_diff = subprocess.run(
-            ["git", "-C", str(ROOT), "log", "--all", "-p"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-        scan_text("git-history", log_diff.stdout, findings, allow_git_hashes=True)
+    if args.check_git_history:
+        audit_history(findings)
 
     print(f"Sanitization audit scanned {scanned} files (git_history={args.check_git_history}).")
     if findings:

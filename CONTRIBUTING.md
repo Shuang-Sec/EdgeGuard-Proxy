@@ -14,20 +14,13 @@
 
 ## 本地开发与校验步骤
 
+仓库不再通过 push、PR 或定时任务触发远端 CI/CD。请在完整的本地 Git 检出中使用 Python 3.10+ 和 PyYAML 运行以下命令；Windows 可将 `python3` 换成 `python`：
+
 ```bash
-# 1. 建议首次克隆后安装本地 pre-commit 防泄露钩子
-bash scripts/install-git-hooks.sh
-
-# 2. 运行完整单元测试与安全不变量校验
-python3 -m unittest discover -s tests -v
-
-# 3. 运行强脱敏门禁（含 Git 历史检查）
-python3 scripts/audit-sanitization.py --check-git-history
-
-# 4. 示例渲染检查（标准版 + 国产游戏扩展版）
-python3 scripts/render-configs.py --example-check --output-dir .tmp-ci-std
-python3 scripts/render-configs.py --example-check --with-cn-games --output-dir .tmp-ci-games
+python3 scripts/check-local.py
 ```
+
+该命令自动运行单测、完整 Git 历史脱敏审计、示例矩阵和已有工具的离线检查。提交时说明哪些检查通过、哪些因缺少工具跳过。需要所有所选工具均通过时使用 `--require-tools`；完整的工具清单、离线资源和结果含义见[本地验收说明](docs/LOCAL_VALIDATION.md)。需要本地提交钩子时可运行 `bash scripts/install-git-hooks.sh`。
 
 ## 编码与行尾规范
 

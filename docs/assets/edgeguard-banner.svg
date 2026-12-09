@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 352" role="img" aria-labelledby="title desc">
+  <title id="title">EdgeGuard-Proxy, by Shuang-Sec</title>
+  <desc id="desc">One VPS, two transports. A blue and a mint path meet within a shield.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#0a1525"/>
+      <stop offset="1" stop-color="#11304a"/>
+    </linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M36 0H0V36" fill="none" stroke="#40739b" stroke-opacity=".21"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="352" rx="30" fill="url(#background)"/>
+  <rect x="796" y="26" width="369" height="300" rx="22" fill="#102840" stroke="#345777"/>
+  <rect x="797" y="27" width="367" height="298" rx="21" fill="url(#grid)"/>
+  <path d="M980 55 1070 87v63c0 62-34 104-90 138-56-34-90-76-90-138V87Z" fill="#102339" stroke="#719bc2" stroke-width="2"/>
+  <path d="M862 127h108c25 0 38 44 68 44h62" fill="none" stroke="#83b9ff" stroke-width="7" stroke-linecap="round"/>
+  <path d="M862 216h108c25 0 38-45 68-45h62" fill="none" stroke="#6ee7c1" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="862" cy="127" r="6" fill="#b6d7ff"/>
+  <circle cx="862" cy="216" r="6" fill="#9df6d8"/>
+  <circle cx="1100" cy="171" r="11" fill="#dcfff5"/>
+  <path d="M64 274h650" stroke="#345777"/>
+  <g font-family="Inter,'Segoe UI',Arial,sans-serif">
+    <text x="64" y="70" fill="#83b9ff" font-size="18" font-weight="700" letter-spacing="3">SHUANG-SEC / OPEN SOURCE</text>
+    <text x="60" y="153" fill="#f3f8ff" font-size="74" font-weight="740" letter-spacing="-2">EdgeGuard-Proxy</text>
+    <text x="63" y="218" fill="#cfdfed" font-size="29">One VPS. Two transports.</text>
+    <text x="64" y="311" fill="#6ee7c1" font-size="17" font-weight="650" letter-spacing="2">SELF-HOSTED  ·  HYSTERIA 2  ·  VLESS / WEBSOCKET</text>
+  </g>
+</svg>

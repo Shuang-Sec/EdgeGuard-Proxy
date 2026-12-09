@@ -22,6 +22,7 @@ Design goals:
 """
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
@@ -29,7 +30,9 @@ import re
 import secrets
 import shutil
 import stat
+import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -1038,7 +1041,28 @@ def write_lf(path: Path, text: str) -> None:
         f.write(text)
 
 
-def _render_server_bundle(node_cfg: dict[str, str], target_server_dir: Path) -> None:
+def _release_inputs() -> tuple[str, str, str]:
+    """从当前检出和锁文件读取发布信息，不记录路径、域名或凭据。"""
+    lock = (ROOT / "deploy/bare-metal.lock.tsv").read_text(encoding="utf-8")
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=ROOT, check=True, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=5,
+        ).stdout.strip()
+
+    try:
+        top, commit = git("rev-parse", "--show-toplevel", "HEAD").splitlines()
+        if Path(top).resolve() == ROOT and re.fullmatch(r"[a-f0-9]{40}", commit):
+            return lock, commit, "true" if git("status", "--porcelain") else "false"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return lock, "unavailable", "unknown"
+
+
+def _render_server_bundle(
+    node_cfg: dict[str, str], target_server_dir: Path, release: tuple[str, str, str]
+) -> None:
     repl = build_replacements(node_cfg, with_cn_games=False)
     xray_src = (
         "server/xray/config-xhttp.json.tmpl"
@@ -1056,6 +1080,8 @@ def _render_server_bundle(node_cfg: dict[str, str], target_server_dir: Path) -> 
         ("deploy/docker/docker-compose.yml.tmpl", "docker/docker-compose.yml"),
     ]
     server_static = [
+        ("scripts/install-state.py", "ops/install-state.py"),
+        ("scripts/install-caddy.py", "ops/install-caddy.py"),
         ("server/caddy/www/index.html", "caddy/www/index.html"),
         ("server/caddy/www/robots.txt", "caddy/www/robots.txt"),
         ("server/hysteria2/hysteria2.service", "hysteria2/hysteria2.service"),
@@ -1078,6 +1104,24 @@ def _render_server_bundle(node_cfg: dict[str, str], target_server_dir: Path) -> 
     for src_rel, dst_rel in server_static:
         write_lf(target_server_dir / dst_rel, (ROOT / src_rel).read_text(encoding="utf-8"))
     json.loads((target_server_dir / "xray/config.json").read_text(encoding="utf-8"))
+    lock, commit, dirty = release
+    digest = hashlib.sha256(lock.encode("utf-8")).hexdigest()
+    write_lf(target_server_dir / "release-lock.tsv", lock)
+    entries = []
+    for entry in sorted(target_server_dir.rglob("*"), key=lambda p: p.relative_to(target_server_dir).as_posix()):
+        if entry.is_file():
+            entries.append(f"{hashlib.sha256(entry.read_bytes()).hexdigest()}  {entry.relative_to(target_server_dir).as_posix()}\n")
+    manifest = "".join(entries)
+    write_lf(target_server_dir / "bundle-files.sha256", manifest)
+    write_lf(
+        target_server_dir / "release-info.txt",
+        "schema=2\n"
+        f"source_commit={commit}\n"
+        f"source_dirty={dirty}\n"
+        f"fallback_transport={node_cfg['FALLBACK_TRANSPORT']}\n"
+        f"lock_sha256={digest}\n"
+        f"bundle_sha256={hashlib.sha256(manifest.encode('utf-8')).hexdigest()}\n",
+    )
 
 
 def _extract_backup_server_cfg(cfg: dict[str, str]) -> dict[str, str]:
@@ -1106,6 +1150,46 @@ def _extract_backup_server_cfg(cfg: dict[str, str]) -> dict[str, str]:
     }
 
 
+OUTPUT_MARKER = ".edgeguard-render.sha256"
+
+
+def _linked(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def _output_digest(folder: Path) -> str:
+    """连同目录名一起核对，避免替换手工增加的文件、空目录或链接。"""
+    digest = hashlib.sha256()
+    for item in sorted(folder.rglob("*"), key=lambda p: p.relative_to(folder).as_posix()):
+        rel = item.relative_to(folder).as_posix()
+        if _linked(item):
+            raise ValueError("Output directory contains a link; choose a new empty directory.")
+        if rel == OUTPUT_MARKER:
+            continue
+        if item.is_dir():
+            value = "directory"
+        elif item.is_file():
+            value = hashlib.sha256(item.read_bytes()).hexdigest()
+        else:
+            raise ValueError("Output directory contains a special file.")
+        digest.update(rel.encode("utf-8") + b"\0" + value.encode("ascii") + b"\0")
+    return digest.hexdigest()
+
+
+def _check_output(folder: Path) -> None:
+    if any(_linked(p) for p in (folder, *folder.parents)) or folder.resolve() in (ROOT, *ROOT.parents):
+        raise ValueError("Unsafe output directory; select an ordinary dedicated folder.")
+    if not folder.exists():
+        return
+    if not folder.is_dir():
+        raise ValueError("Output path is not a directory.")
+    if not any(folder.iterdir()):
+        return
+    marker = folder / OUTPUT_MARKER
+    if _linked(marker) or not marker.is_file() or marker.read_bytes() != (_output_digest(folder) + "\n").encode("ascii"):
+        raise ValueError("Output has local changes or no ownership record. Keep it and render into a new empty directory.")
+
+
 def render_all(
     raw_cfg: dict[str, str],
     out_dir: Path,
@@ -1113,19 +1197,48 @@ def render_all(
     is_example: bool = False,
     save_secrets_env: Path | None = None,
 ) -> dict[str, str]:
+    out_dir = out_dir.absolute()
+    _check_output(out_dir)
     cfg, generated = validate_and_fill(raw_cfg, is_example=is_example)
-    if save_secrets_env is not None and generated and not is_example:
-        save_generated_secrets_to_env(save_secrets_env, generated)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".tmp-edgeguard-render-", dir=out_dir.parent))
+    fresh, old = work / "candidate", work / "previous"
+    keep_backup = False
+    try:
+        _render_into(cfg, fresh, with_cn_games, is_example)
+        write_lf(fresh / OUTPUT_MARKER, _output_digest(fresh) + "\n")
+        _check_output(out_dir)
+        if save_secrets_env is not None and generated and not is_example:
+            save_generated_secrets_to_env(save_secrets_env, generated)
+        if out_dir.exists():
+            out_dir.rename(old)
+        try:
+            if old.exists():
+                _check_output(old)
+            fresh.rename(out_dir)
+        except BaseException:
+            if old.exists():
+                keep_backup = True
+                if not out_dir.exists():
+                    old.rename(out_dir)
+                    keep_backup = False
+            raise
+    finally:
+        # 仅移除本次 mkdtemp 创建的临时树；旧目录无法复原则完整保留。
+        if not keep_backup and work.parent == out_dir.parent and not _linked(work):
+            shutil.rmtree(work)
+    return cfg
+
+
+def _render_into(cfg: dict[str, str], out_dir: Path, with_cn_games: bool, is_example: bool) -> None:
 
     repl = build_replacements(cfg, with_cn_games=with_cn_games)
 
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-
     # 1. Server bundle(s)
-    _render_server_bundle(cfg, out_dir / "server")
+    release = _release_inputs()
+    _render_server_bundle(cfg, out_dir / "server", release)
     if has_backup_node(cfg):
-        _render_server_bundle(_extract_backup_server_cfg(cfg), out_dir / "server-backup")
+        _render_server_bundle(_extract_backup_server_cfg(cfg), out_dir / "server-backup", release)
 
     # 2. Mihomo 5-platform clients
     client_templates = [
@@ -1187,9 +1300,6 @@ def render_all(
             yaml.safe_load((out_dir / yrel).read_text(encoding="utf-8"))
     except ImportError:
         pass
-
-    return cfg
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Render EdgeGuard-Proxy templates into dist/")

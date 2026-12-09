@@ -265,9 +265,9 @@ class TestV3Suite(unittest.TestCase):
             self.assertNotIn("\r\n", env_p.read_bytes().decode("utf-8"))
 
     # =========================================================================
-    # Direction D: Docker Compose, Ansible IaC & Weekly Upstream Watchdog CI
+    # 部署模板由本地入口校验，仓库不再发布远端工作流。
     # =========================================================================
-    def test_docker_compose_ansible_and_upstream_workflow_hardening(self):
+    def test_docker_compose_and_ansible_hardening(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "dist"
             render_mod.render_all(render_mod.example_values("ws"), out, is_example=True)
@@ -295,11 +295,11 @@ class TestV3Suite(unittest.TestCase):
         self.assertTrue(any("staging" in n.lower() and "clean" in n.lower() for n in task_names))
         self.assertTrue(any("healthy" in n.lower() for n in task_names))
 
-        up_ci = yaml.safe_load((ROOT / ".github/workflows/upstream-compat.yml").read_text(encoding="utf-8"))
-        # PyYAML parses `on:` key as True in YAML 1.1
-        triggers = up_ci.get("on") or up_ci.get(True)
-        self.assertIn("schedule", triggers)
-        self.assertEqual(up_ci["permissions"]["issues"], "write")
+    def test_validation_does_not_register_github_actions(self):
+        workflows = ROOT / ".github/workflows"
+        active = sorted(p.name for p in workflows.glob("*")
+                        if p.is_file() and p.suffix.lower() in {".yaml", ".yml"})
+        self.assertEqual(active, [], "验收必须在本地运行；发现可执行的 GitHub 工作流")
 
     # =========================================================================
     # Direction E: Offline Local Diagnostic Dashboard, TUI & Sing-box QR Share

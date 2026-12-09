@@ -1,0 +1,8 @@
+# EdgeGuard 裸机组件锁：组件 架构 上游标签 SHA-256
+# 摘要来自对应 GitHub Release 的资产 digest。Caddy 锁官方 deb，Xray 锁整个 zip。
+caddy	amd64	v2.11.9	bbea4aeaadc86b233c168cc33bad9daa1cbce756dc08949b783b45398f8e65cb
+caddy	arm64	v2.11.9	a226cafaddf2db7f392d232cecccc8b3bfaf8b2919f65d80e5e6aed15a97fe66
+hysteria	amd64	v2.14.0	fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2
+hysteria	arm64	v2.14.0	e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab
+xray	amd64	v26.11.9	b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
+xray	arm64	v26.11.9	64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be

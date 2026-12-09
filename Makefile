@@ -1,6 +1,7 @@
-.PHONY: help wizard render render-games render-xhttp qr-ios qr-android example-check test audit hooks clean
+.PHONY: help wizard render render-games render-xhttp qr-ios qr-android example-check check-local check-local-strict test audit hooks clean
 
 PYTHON ?= python3
+CHECK_ARGS ?=
 
 help:
 	@echo "EdgeGuard-Proxy common targets:"
@@ -13,6 +14,8 @@ help:
 	@echo "  make test          Run full unit & architectural security-invariant test suite"
 	@echo "  make audit         Run strict privacy & git-history sanitization audit"
 	@echo "  make example-check Render RFC example configs (WS & XHTTP) into .tmp-check* for validation"
+	@echo "  make check-local   运行本地验收，列出通过项和缺工具跳过项"
+	@echo "  make check-local-strict 运行本地验收，缺工具或离线数据时返回非零"
 	@echo "  make hooks         Install local git pre-commit privacy sanitization hook"
 	@echo "  make clean         Remove temporary validation outputs (preserves .env)"
 
@@ -37,6 +40,12 @@ qr-android:
 example-check:
 	$(PYTHON) scripts/render-configs.py --example-check --with-cn-games --output-dir .tmp-check-ws
 	$(PYTHON) scripts/render-configs.py --example-check --fallback-transport xhttp --output-dir .tmp-check-xhttp
+
+check-local:
+	$(PYTHON) -X utf8 scripts/check-local.py $(CHECK_ARGS)
+
+check-local-strict:
+	$(PYTHON) -X utf8 scripts/check-local.py --require-tools $(CHECK_ARGS)
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v

@@ -3,6 +3,19 @@
 All notable changes to **EdgeGuard-Proxy** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- 裸机安装按 `amd64` / `arm64` 版本清单下载 Caddy、Hysteria 2 和 Xray 产物，核对 SHA-256；生成包附带配置来源记录。
+- 预检确认目标架构和 Caddyfile 归属。默认拒绝接管未管理或已手工修改的 Caddyfile；共享模式保留既有 Caddy 配置与运行实例。
+- 安装前在暂存区验证 Caddy / Xray，备份受管配置、组件及服务状态；失败时尝试自动恢复，快照附有可独立运行的手动恢复工具。渲染保护非空旧目录，安装预检拒绝混包；迁移步骤见[部署指南](docs/DEPLOYMENT.md#升级与回退)。
+- 用[本地验收入口](docs/LOCAL_VALIDATION.md)接替仓库的远端工作流，提供 16 种配置组合；可选工具缺失明确计为跳过。
+- iOS 的 Mihomo 配置将进程匹配模式明确写成字符串 `"off"`，经 YAML 工具再次导出时仍能通过客户端核心校验。
+- 增加项目标识、双语 README 横幅、GitHub 分享图和发布文案。12 月 8 日的[实测记录](docs/RUNTIME_EVIDENCE.md)保留一次 TCP 超时、五轮切换和 30 分钟逐分钟数据。
+
+## [3.0.0](https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases/tag/v3.0.0)
+
+发布内容包括 Sing-box 客户端生成、多节点配置、Docker / Ansible 部署及本地诊断看板。更早的 [v2.0.2](https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases/tag/v2.0.2) 维护说明保留在对应发布页。
+
 ## [2.0.1] - 2026-11-28
 
 ### Fixed

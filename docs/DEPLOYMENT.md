@@ -1,6 +1,6 @@
 # 从零部署指南（Deployment Guide）
 
-本指南适用于任意具备独立公网 IPv4 的 **Ubuntu 22.04/24.04 或 Debian 12**（支持 `amd64` 与 `arm64`）个人 VPS，涵盖全平台客户端（Windows / macOS / Linux / Android / iPadOS・iOS）部署与局域网阅后即焚扫码导入。
+本指南面向具备独立公网 IPv4 的 **Ubuntu 22.04/24.04 或 Debian 12** 个人 VPS（`amd64` / `arm64`），涵盖桌面和移动端导入。所列平台是部署目标，现场已验证的组合见[运行记录](RUNTIME_EVIDENCE.md)。
 
 ---
 
@@ -18,11 +18,9 @@
 ## 二、本地生成 `.env` 与渲染专属配置（私钥永不入库）
 
 ### 方式 A（推荐）：交互式初始化向导
-非运维用户可直接运行交互式向导，向导会根据你的家庭宽带上下行与 VPS 带宽**自动计算防运营商 UDP 黑洞的安全 Brutal 上限**、引导选择 `ws` / `xhttp` 兜底传输、自动生成高熵随机凭据并直接渲染 `dist/`：
+在与本页同一提交的完整代码目录中运行向导。向导根据填写的上下行带宽给出初始限速建议，协助选择 `ws` / `xhttp`，生成凭据并把结果写到 `dist/`。实际可用带宽仍要在自己的线路上测量。
 
 ```bash
-git clone https://github.com/Shuang-Sec/EdgeGuard-Proxy.git
-cd EdgeGuard-Proxy
 python3 scripts/init-wizard.py
 ```
 
@@ -60,35 +58,65 @@ python3 scripts/render-configs.py --save-secrets --fallback-transport xhttp
 
 ---
 
-## 三、服务端一键幂等安装（含可选监控告警）
+## 三、服务端安装、预检与共享 Caddy
 
-将 `dist/server` 与 `scripts/install-server.sh` 拷贝到 VPS（或直接在 VPS 本地渲染后执行）：
+本节适用于生成 `release-info.txt`（`schema=2`）、`release-lock.tsv` 和 `bundle-files.sha256` 的版本。已发布的 `v3.0.0` 请以[该标签的部署文档](https://github.com/Shuang-Sec/EdgeGuard-Proxy/blob/v3.0.0/docs/DEPLOYMENT.md)为准。先保留原 `.env` 和旧输出，用新检出重新生成整个包；安装器和生成包必须来自同一检出。旧版或手工编辑过的非空输出目录会被拒绝覆盖，可用 `python3 scripts/render-configs.py --save-secrets --output-dir dist-next`，再把下方的 `dist/server` 改成 `dist-next/server`。
+
+在本机把 `edgeguard-vps` 换成自己的 SSH 别名或登录目标，复制生成包和脚本：
 
 ```bash
-scp -r dist/server scripts/install-server.sh <user>@<YOUR_VPS_IP>:~/edgeguard-deploy/
-ssh <user>@<YOUR_VPS_IP>
+ssh edgeguard-vps 'install -d -m 0700 ~/edgeguard-deploy'
+scp -r dist/server scripts/install-server.sh scripts/healthcheck-server.sh edgeguard-vps:~/edgeguard-deploy/
+ssh edgeguard-vps
 cd ~/edgeguard-deploy
 ```
 
-先试跑检查，再正式安装：
+在 VPS 上先试跑，再选择正式部署方式：
+
 ```bash
-# 1. 试跑检查（不修改系统）
+# 1. 核对生成包、目标架构、版本锁、Caddyfile 和服务计划
 sudo bash install-server.sh --dist-dir ./server --dry-run
 
-# 2. 正式部署（标准版）
+# 2. 独占 Caddy 的默认部署
 sudo bash install-server.sh --dist-dir ./server
 
 # 或附带轻量监控告警定时器（支持 Webhook / Telegram / 飞书，详见 docs/MONITORING.md）
 sudo bash install-server.sh --dist-dir ./server --with-monitoring
 ```
 
-安装完成后立即核验：
+预检不下载、不修改系统。它校验包的清单和实际文件，再打印目标架构、版本和 Caddyfile 计划；混用两次渲染的文件会使安装停止。新建、与候选完全相同、项目已登记且未被手工改动的 Caddyfile 分别标为 `create`、`reuse`、`replace-managed`；其他现有配置默认停止。缺装时下载[裸机锁文件](../deploy/bare-metal.lock.tsv)中的官方产物，按 SHA-256 校验。也可用 `--asset-dir /path/to/releases` 指定按预检所示文件名准备的本地产物，校验相同。已在安装器标准路径发现的组件默认保留；`--upgrade-binaries` 只按锁重装 Hysteria 2 和 Xray。Caddy 已安装时保留，系统依赖由发行版的 apt 管理。已有非标准服务或二进制路径时，先盘点生效路径与单位文件，再决定迁移。
+
+### 已有其他 Caddy 站点
+
+在维护窗口备份生效的 Caddy 配置，把生成的 `server/caddy/edgeguard-site-snippet.caddy` 合并到现有站点配置。用 Caddy 检查并按原运维方式加载，确认原站点仍可访问。共享预检检查服务是否活动、磁盘配置能否适配，以及域名、匹配条件和反代上游是否包含所需路由。正式安装保留 Caddyfile、运行实例和既有 Caddy 日志权限。仍须发起真实客户端请求来验证已加载的路由：
+
 ```bash
-# 运行只读巡检脚本（不暴露任何密钥或隐藏路径）
-sudo bash /usr/local/sbin/edgeguard-healthcheck.sh 2>/dev/null || sudo bash scripts/healthcheck-server.sh
+sudo bash install-server.sh --dist-dir ./server --use-existing-caddy --dry-run
+sudo bash install-server.sh --dist-dir ./server --use-existing-caddy
 ```
 
-> **提示**：如果 VPS 上已经运行着其他 Caddy 站点，不要直接覆盖原有 `/etc/caddy/Caddyfile`，改用 `dist/server/caddy/edgeguard-site-snippet.caddy` 将 `__PROXY_DOMAIN__` 站点块合并进你的现有 Caddyfile 后执行 `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl restart caddy`。
+安装完成后立即核验：
+```bash
+sudo bash healthcheck-server.sh
+sudo cat /var/lib/edgeguard-proxy/release-info.txt
+```
+
+版本记录中的 `source_dirty=true` 表示生成时检出包含未提交改动；`source_commit=unavailable` 表示生成端无法确定 Git 提交（例如使用不含 Git 历史的 ZIP）。记录可追溯到配置生成过程，组件实际版本以服务使用的二进制为准。包清单用于发现缺失或混传；请从可信检出取得安装器与整个包。
+
+### 升级与回退
+
+1. 保留原 `.env`、生效配置与可工作的客户端配置。在维护窗口用候选代码渲染到单独目录，先跑预检，并记录原站点与两条通道的测试结果。
+2. 正式安装先在暂存区检查 Caddy 和 Xray 候选配置，再把受管文件、受管内核参数及相关服务状态写入 root 私有的 `/var/lib/edgeguard-proxy/backups/<ID>/`。检查失败若发生在已有快照之后，安装器会尝试自动恢复并打印结果；遇到 `Automatic recovery incomplete` 请先查看本机快照和日志，避免重复覆盖。
+3. 人工回退可直接复制安装器最后打印的命令；即使上传目录已清理，恢复助手也在快照里。下面的 ID 由操作者输入，取自本次安装输出的 `Snapshot:`：
+
+   ```bash
+   read -r -p 'Snapshot ID: ' snapshot_id
+   sudo python3 "/var/lib/edgeguard-proxy/backups/$snapshot_id/restore.py" restore "$snapshot_id"
+   ```
+
+4. 回退后核对原站点、服务状态、两条固定通道的真实 HTTPS 响应。共享模式的快照不接管 Caddy；在独占模式下，若需保留之后手工修改的 Caddyfile 和 Caddy 服务状态，恢复命令可加 `--keep-caddyfile`。
+
+快照是项目受管状态的备份，包含可能带有凭据的文件，保存在主机上。它不回退 apt 安装的系统包、临时新增的服务账号、Caddy 自身的证书存储或应用日志，也不是 VPS 整机镜像。`uninstall-server.sh` 用于卸载，不用于回退。恢复需要维护窗口，可能影响已建立的连接。
 
 ---
 

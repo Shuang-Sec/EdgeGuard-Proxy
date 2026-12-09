@@ -1,6 +1,8 @@
 # EdgeGuard-Proxy
 
-**在同一台 VPS 上运行两条代理通道：Hysteria 2 走 UDP，VLESS 通过 Caddy 走 TCP 443。**
+![EdgeGuard-Proxy · Shuang-Sec](docs/assets/edgeguard-banner.svg)
+
+**一台 VPS，两条通道，运行状态有据可查。** 我是 [Shuang-Sec](https://github.com/Shuang-Sec)。我把自己维护单台 VPS 时用到的配置向导、部署工具和故障记录整理成了这个项目：平时用 Hysteria 2，UDP 不通时还能用同机的 VLESS / TCP 443。
 
 [![最新发布](https://img.shields.io/github/v/release/Shuang-Sec/EdgeGuard-Proxy)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -39,7 +41,15 @@ flowchart LR
 
 ## 运行实测
 
-**最新实测：2026-12-08（北京时间）。Hysteria 2 与 VLESS-WebSocket 各独立成功转发一次 HTTPS 请求，均通过 TLS 校验并返回 HTTP 200。** 测试从 Windows 上的隔离 Mihomo 实例发起，访问维护者自己的 HTTPS 首页。同一台 ARM64 / Ubuntu 24.04 VPS 上的 Caddy、Hysteria 2、Xray 也均处于运行状态。见[脱敏运行记录](docs/RUNTIME_EVIDENCE.md)中的时间戳、组件版本、内存快照和复核命令。本次没有重新触发自动切换，也未核实运行配置对应的 Git 提交。
+2026-12-08（北京时间），用 Windows / Mihomo 通过同一台 Ubuntu 24.04 / ARM64 VPS 访问我的 HTTPS 首页。成功请求均校验 TLS 并返回 HTTP 200。[运行记录](docs/RUNTIME_EVIDENCE.md)有组件版本、逐轮数据和复核步骤。
+
+| 现场实际测了什么 | 观测结果 |
+| --- | --- |
+| 22:55–22:57，每条通道连续请求 20 次 | Hysteria 2 **20/20**；VLESS-WebSocket **19/20**，另 1 次建立了代理连接，但首页在 10 秒内未返回 |
+| 23:07–23:10，5 轮停用并恢复测试客户端的 UDP 通道 | **5/5** 切到 TCP 并恢复 UDP。首次成功请求的中位时间：切换 **25.38 秒**，恢复 **13.84 秒** |
+| 23:07–23:38，每分钟固定通道各请求一次 | 两条通道分别 **31/31**；三个核心服务在三次快照中均保持活动。[逐分钟 CSV](docs/evidence/2026-12-08-minute-samples.csv) |
+
+这次没有独立测量出口 IP，也无法确认线上配置对应的 Git 提交。一台 VPS 的 30 分钟采样不代表长期可用率。[候选版安装与回退实测](docs/INSTALL_VALIDATION.md)另列 Debian 测试机上六种情形及结果。
 
 | 历史实验 | 观测结果 | 范围 |
 | --- | --- | --- |
@@ -51,7 +61,7 @@ flowchart LR
 
 ## 快速开始
 
-以下为**单台 VPS + 默认 WebSocket** 路线。需准备：
+以下为**单台 VPS + 默认 WebSocket** 路线，命令适用于包含 [裸机版本锁](deploy/bare-metal.lock.tsv)的当前代码。先从本页对应的标签、提交或交付压缩包取得完整代码。从已发布的 [v3.0.0](https://github.com/Shuang-Sec/EdgeGuard-Proxy/tree/v3.0.0) 安装，请使用[该版本指南](https://github.com/Shuang-Sec/EdgeGuard-Proxy/blob/v3.0.0/docs/DEPLOYMENT.md)。需准备：
 
 - 可通过 SSH 管理、具备公网 IPv4 的 Ubuntu 22.04/24.04 或 Debian 12 VPS（`amd64` / `arm64`）。
 - 一个 A 记录指向 VPS 的域名，直接解析到 VPS。按默认模板放行入站 TCP **80 / 443**、UDP **24443–25443**；自定义 UDP 端口时同步调整云防火墙。
@@ -60,8 +70,6 @@ flowchart LR
 ### 1. 生成配置
 
 ~~~bash
-git clone --branch v3.0.0 https://github.com/Shuang-Sec/EdgeGuard-Proxy.git
-cd EdgeGuard-Proxy
 python3 scripts/init-wizard.py
 ~~~
 
@@ -69,7 +77,7 @@ python3 scripts/init-wizard.py
 
 ### 2. 部署到 VPS
 
-> **以下自动安装步骤适用于没有其他 Caddy 站点的 VPS。** 安装器会备份并覆盖 `/etc/caddy/Caddyfile`。已有站点的 VPS 不要原样执行正式安装；可选独立主机，或按[部署指南](docs/DEPLOYMENT.md)规划共享配置与站点片段的合并。
+> **已有 Caddy 站点？** 默认安装会拒绝接管已有人工配置。请先按[共享 Caddy 的步骤](docs/DEPLOYMENT.md#已有其他-caddy-站点)合并本次生成的站点片段，验证原站点，再用 `--use-existing-caddy`。该模式保留 Caddyfile 和正在运行的 Caddy 实例。
 
 在生成配置的机器上将 `edgeguard-vps` 替换为自己的 SSH 别名或登录目标（例如 `user@example.com`）：
 
@@ -79,7 +87,7 @@ scp -r dist/server scripts/install-server.sh scripts/healthcheck-server.sh edgeg
 ssh edgeguard-vps
 ~~~
 
-以下命令在 VPS 上运行。第一条安装命令只检查渲染文件和架构；确认后才执行正式安装：
+以下命令在 VPS 上运行。先看预检输出的文件摘要核验、组件版本、架构和 Caddyfile 处理方式；正式安装成功后应看到服务检查结果和本次快照的恢复命令：
 
 ~~~bash
 cd ~/edgeguard-deploy
@@ -110,7 +118,7 @@ python3 scripts/verify-client.py --expected-vps-ip 203.0.113.10 --proxy-domain p
 
 - **节点巡检：** 裸机可运行 `sudo bash scripts/healthcheck-server.sh --json`，多节点可用 `scripts/multi-node-check.py` 汇总脱敏状态。需要周期告警时，按[监控指南](docs/MONITORING.md)启用可选的 `--with-monitoring`。
 - **链路调参：** 如果晚高峰出现抖动，先用 `python3 scripts/tune-brutal.py --help` 了解测量和推荐参数，再决定是否用 `--apply` 写回本地 `.env`。
-- **升级与回退：** 保存当前 Git 标签、`.env`、生效的 Caddy 配置及组件版本；用新版本渲染并试跑，部署后复核服务状态与两条通道。出现回归时恢复已备份的配置；如果同时换过二进制，还要恢复对应旧版本。安装器会解析最新上游发行版以安装缺失组件，Git 标签只固定本仓库的模板与脚本。
+- **升级与回退：** 保留原 `.env`，用同一检出重新生成整个包。首次缺装的组件按锁文件核对 SHA-256；安装器在改写受管配置前保存私有快照。运行失败会尝试恢复，也可用本次输出的命令手动回退。[快照范围、剩余状态与恢复步骤](docs/DEPLOYMENT.md#升级与回退)。
 
 ## 文档索引
 
@@ -121,20 +129,17 @@ python3 scripts/verify-client.py --expected-vps-ip 203.0.113.10 --proxy-domain p
 | 运维、告警和处理异常 | [只读巡检与可选告警](docs/MONITORING.md) · [故障排查](docs/TROUBLESHOOTING.md) |
 | 复用分流规则 | [独立规则集](rulesets/README.md)；DNS 和 TUN 仍需按客户端环境配置 |
 | 理解能力边界与验证结果 | [架构](docs/ARCHITECTURE.md) · [最新运行记录](docs/RUNTIME_EVIDENCE.md) · [历史基准](docs/BENCHMARKS.md) · [故障复盘](docs/POSTMORTEMS.md) |
-| 提交问题或贡献改动 | [贡献指南](CONTRIBUTING.md) · [发布前脱敏检查](docs/PRIVACY_CHECKLIST.md) · [变更日志](CHANGELOG.md) |
+| 提交问题、贡献或分享项目 | [贡献指南](CONTRIBUTING.md) · [发布前脱敏检查](docs/PRIVACY_CHECKLIST.md) · [变更日志](CHANGELOG.md) · [品牌与分享](docs/BRAND.md) |
 
 ## 本地验证
 
-改模板或文档后，可以先用示例值生成配置并验证。以下命令不需要访问你的 VPS，也不会读取真实部署日志。先在 Python 虚拟环境中安装单元测试所需的 PyYAML；以下是 Linux/macOS 的 Bash 示例。
+在完整 Git 检出中运行以下命令。一次执行即可检查 16 种示例组合、单测、安装预检和脱敏。缺少的可选工具单独列为 `SKIP`；严格模式会返回非零。详细的[检查范围与离线工具准备](docs/LOCAL_VALIDATION.md)。
 
 ~~~bash
 python3 -m venv .tmp-venv
 source .tmp-venv/bin/activate
 python3 -m pip install PyYAML
-python3 scripts/render-configs.py --example-check --output-dir .tmp-check-ws
-python3 scripts/render-configs.py --example-check --fallback-transport xhttp --output-dir .tmp-check-xhttp
-python3 -m unittest discover -s tests -v
-python3 scripts/audit-sanitization.py --check-git-history
+python3 scripts/check-local.py
 ~~~
 
 [MIT License](LICENSE) © 2026 [Shuang-Sec](https://github.com/Shuang-Sec)

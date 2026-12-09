@@ -30,6 +30,10 @@ class TestRenderConfigs(unittest.TestCase):
             render_mod.render_all(render_mod.example_values(), std_dir, with_cn_games=False, is_example=True)
             render_mod.render_all(render_mod.example_values(), game_dir, with_cn_games=True, is_example=True)
 
+            # iOS 不做进程匹配；经 YAML 工具读取或再次导出后，Mihomo 仍需接收字符串模式。
+            ios = yaml.safe_load((std_dir / "client/ios-clash-mi/clashmi-ios.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(yaml.safe_load(yaml.safe_dump(ios))["find-process-mode"], "off")
+
             # Expected files across server + 5 client platforms + monitoring have LF-only endings
             expected = [
                 "server/caddy/Caddyfile",

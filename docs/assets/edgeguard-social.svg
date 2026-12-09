@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">EdgeGuard-Proxy social card</title>
+  <desc id="desc">A self-hosted dual-transport proxy, with two paths converging on one VPS.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#0a1525"/>
+      <stop offset="1" stop-color="#12314c"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#497da7" stroke-opacity=".23"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="640" fill="url(#background)"/>
+  <rect x="804" y="82" width="386" height="476" rx="26" fill="#102840" stroke="#345777"/>
+  <rect x="805" y="83" width="384" height="474" rx="25" fill="url(#grid)"/>
+  <path d="M998 149 1102 189v82c0 82-34 136-104 181-70-45-104-99-104-181v-82Z" fill="#102339" stroke="#719bc2" stroke-width="2"/>
+  <path d="M853 245h110c41 0 43 72 88 72h77" fill="none" stroke="#83b9ff" stroke-width="8" stroke-linecap="round"/>
+  <path d="M853 389h110c41 0 43-72 88-72h77" fill="none" stroke="#6ee7c1" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="853" cy="245" r="7" fill="#b6d7ff"/>
+  <circle cx="853" cy="389" r="7" fill="#9df6d8"/>
+  <circle cx="1128" cy="317" r="13" fill="#dcfff5"/>
+  <g font-family="Inter,'Segoe UI',Arial,sans-serif">
+    <text x="88" y="135" fill="#83b9ff" font-size="20" font-weight="700" letter-spacing="4">SHUANG-SEC / OPEN SOURCE</text>
+    <text x="84" y="253" fill="#f3f8ff" font-size="84" font-weight="740" letter-spacing="-3">EdgeGuard-Proxy</text>
+    <text x="88" y="330" fill="#cfdfed" font-size="33">One VPS. Two transports.</text>
+    <text x="88" y="382" fill="#cfdfed" font-size="26">Self-hosted, with documented field checks.</text>
+    <path d="M88 450h619" stroke="#345777"/>
+    <text x="88" y="506" fill="#6ee7c1" font-size="19" font-weight="650" letter-spacing="2">HYSTERIA 2  /  VLESS-WEBSOCKET  /  MIT</text>
+  </g>
+</svg>

@@ -1,6 +1,8 @@
 # EdgeGuard-Proxy
 
-**Two proxy paths on one VPS: Hysteria 2 over UDP and VLESS behind Caddy on TCP 443.**
+![EdgeGuard-Proxy · Shuang-Sec](docs/assets/edgeguard-banner.svg)
+
+**One VPS. Two transports. Documented field checks.** I'm [Shuang-Sec](https://github.com/Shuang-Sec). This is the toolkit I use to run a personal proxy on one VPS: Hysteria 2 for the primary path, VLESS on TCP 443 when UDP is unavailable, and a record of what happened when I tested both.
 
 [![Latest release](https://img.shields.io/github/v/release/Shuang-Sec/EdgeGuard-Proxy)](https://github.com/Shuang-Sec/EdgeGuard-Proxy/releases)
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -39,7 +41,15 @@ The two paths share the VPS and its upstream network. Add a separate backup VPS 
 
 ## Field results
 
-**Latest live check: December 8, 2026 (UTC+8). Hysteria 2 and VLESS-WebSocket each carried one HTTPS request that passed TLS verification and returned HTTP 200.** The requests came from isolated Mihomo instances on Windows and targeted the maintainer's own HTTPS homepage. Caddy, Hysteria 2, and Xray were running on the same ARM64 VPS with Ubuntu 24.04. The [sanitized runtime record](docs/RUNTIME_EVIDENCE.md) includes timestamps, component versions, memory readings, and reproduction steps. This check did not trigger automatic failover or establish which Git commit the deployment came from.
+On December 8, 2026 (UTC+8), I used Mihomo on Windows to reach my HTTPS homepage through one ARM64 VPS running Ubuntu 24.04. Every successful request verified TLS and returned HTTP 200. The [field record](docs/RUNTIME_EVIDENCE.md) lists versions, individual rounds and the test method.
+
+| What I tested | What I observed |
+| --- | --- |
+| 22:55–22:57, 20 consecutive requests per fixed path | Hysteria 2: **20/20**. VLESS-WebSocket: **19/20**; one proxy connection opened but the page did not respond within 10 seconds. |
+| 23:07–23:10, five rounds of disabling and restoring UDP on a test client | **5/5** switched to TCP and returned to UDP. Median time to the first confirmed successful request: **25.38 s** to TCP and **13.84 s** back to UDP. |
+| 23:07–23:38, one request per path per minute | **31/31** on each path. All three core services were active at the three checkpoints. [Minute-by-minute CSV](docs/evidence/2026-12-08-minute-samples.csv). |
+
+This session did not independently measure egress IP or establish the Git revision of the live configuration. A 30-minute sample on one VPS does not establish long-term availability. The separate [installer and rollback report](docs/INSTALL_VALIDATION.md) covers six scenarios on a Debian test VM.
 
 | Historical test | Observed result | Scope |
 | --- | --- | --- |
@@ -51,7 +61,7 @@ See the [benchmark report](docs/BENCHMARKS.md) and [incident notes](docs/POSTMOR
 
 ## Quick start
 
-This guide uses **one VPS and the default WebSocket fallback**. You will need:
+This guide uses **one VPS and the default WebSocket fallback**. Start from the complete checkout or source archive that contains this README and the [native version lock](deploy/bare-metal.lock.tsv). For the published [v3.0.0](https://github.com/Shuang-Sec/EdgeGuard-Proxy/tree/v3.0.0), use the [instructions at that tag](https://github.com/Shuang-Sec/EdgeGuard-Proxy/blob/v3.0.0/docs/DEPLOYMENT.md). You will need:
 
 - An SSH-accessible VPS with a public IPv4 address, running Ubuntu 22.04/24.04 or Debian 12 on `amd64` or `arm64`.
 - A hostname with an A record that resolves directly to the VPS. For the default settings, allow inbound TCP **80 / 443** and UDP **24443–25443**. If you change the UDP ports, update your cloud firewall rules to match.
@@ -60,8 +70,6 @@ This guide uses **one VPS and the default WebSocket fallback**. You will need:
 ### 1. Generate the configuration
 
 ~~~bash
-git clone --branch v3.0.0 https://github.com/Shuang-Sec/EdgeGuard-Proxy.git
-cd EdgeGuard-Proxy
 python3 scripts/init-wizard.py
 ~~~
 
@@ -69,7 +77,7 @@ Enter your actual IPv4 address and hostname, then select `ws`. The wizard writes
 
 ### 2. Deploy to the VPS
 
-> **The commands below are for a VPS with no other Caddy sites.** The installer backs up and overwrites `/etc/caddy/Caddyfile`. If the machine already hosts sites, use a separate VPS or consult the [deployment guide](docs/DEPLOYMENT.md) to plan how to merge the generated site snippet with the shared configuration.
+> **Already running Caddy?** The default installer refuses to take over a custom configuration. First [merge the generated site snippet](docs/DEPLOYMENT.md#已有其他-caddy-站点), check your existing sites, then install with `--use-existing-caddy`. This keeps the Caddyfile and the running Caddy instance.
 
 On the machine where you generated the configuration, replace `edgeguard-vps` with your SSH alias or login (for example, `user@example.com`):
 
@@ -79,7 +87,7 @@ scp -r dist/server scripts/install-server.sh scripts/healthcheck-server.sh edgeg
 ssh edgeguard-vps
 ~~~
 
-On the VPS, check the generated files and CPU architecture with a dry run before installing:
+On the VPS, use the dry run to check the file digests, component versions, CPU architecture and planned Caddyfile action. A successful install prints service states and the command for restoring its snapshot:
 
 ~~~bash
 cd ~/edgeguard-deploy
@@ -110,7 +118,7 @@ The script contacts external test services and prints IP addresses and diagnosti
 
 - **Health checks:** On a native installation, run `sudo bash scripts/healthcheck-server.sh --json`. Use `scripts/multi-node-check.py` to aggregate sanitized results from several nodes. For periodic alerts, see the optional `--with-monitoring` setup in the [monitoring guide](docs/MONITORING.md).
 - **Tuning:** If the connection becomes unstable during peak hours, run `python3 scripts/tune-brutal.py --help` to review the available measurements and recommendations. Use `--apply` only when you want to update your local `.env`.
-- **Upgrades and rollback:** Record the Git tag and component versions, and keep private backups of `.env` and the active Caddy configuration. Render and dry-run the new version, then check the services and both paths after deployment. To roll back, restore the previous configuration and any binaries you changed. The Git tag pins the project templates and scripts; the installer can still resolve current upstream releases when it installs missing binaries.
+- **Upgrades and rollback:** Keep your original `.env` and regenerate the full bundle from one checkout. The installer verifies locked downloads and takes a private snapshot before replacing managed configuration. It attempts recovery on failure and prints a manual restore command on success. See [snapshot coverage and recovery](docs/DEPLOYMENT.md#升级与回退).
 
 ## Documentation
 
@@ -121,20 +129,17 @@ The script contacts external test services and prints IP addresses and diagnosti
 | Check service health, set up alerts, or resolve a problem | [Health checks and optional alerts](docs/MONITORING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | Reuse the routing rules | [Standalone rule sets](rulesets/README.md). Configure DNS and TUN for your client separately. |
 | Understand the design, evidence, and limitations | [Architecture](docs/ARCHITECTURE.md) · [Latest runtime record](docs/RUNTIME_EVIDENCE.md) · [Historical benchmarks](docs/BENCHMARKS.md) · [Incident notes](docs/POSTMORTEMS.md) |
-| Report a problem or contribute | [Contributing](CONTRIBUTING.md) · [Publication privacy checklist](docs/PRIVACY_CHECKLIST.md) · [Changelog](CHANGELOG.md) |
+| Report a problem, contribute or share the project | [Contributing](CONTRIBUTING.md) · [Publication privacy checklist](docs/PRIVACY_CHECKLIST.md) · [Changelog](CHANGELOG.md) · [Brand and sharing](docs/BRAND.md) |
 
 ## Local validation
 
-After changing templates or documentation, you can generate example configurations and run these checks locally. They do not connect to your VPS or read deployment logs. Install PyYAML for the unit tests in a Python virtual environment; the commands below use Bash on Linux/macOS.
+In a full Git checkout, the following command checks 16 example combinations, runs the tests and preflights, and scans the repository for sensitive data. Missing optional tools are listed as `SKIP`; strict mode returns a non-zero exit code for skips. See the [local validation guide](docs/LOCAL_VALIDATION.md) for offline dependencies and scope.
 
 ~~~bash
 python3 -m venv .tmp-venv
 source .tmp-venv/bin/activate
 python3 -m pip install PyYAML
-python3 scripts/render-configs.py --example-check --output-dir .tmp-check-ws
-python3 scripts/render-configs.py --example-check --fallback-transport xhttp --output-dir .tmp-check-xhttp
-python3 -m unittest discover -s tests -v
-python3 scripts/audit-sanitization.py --check-git-history
+python3 scripts/check-local.py
 ~~~
 
 [MIT License](LICENSE) © 2026 [Shuang-Sec](https://github.com/Shuang-Sec)

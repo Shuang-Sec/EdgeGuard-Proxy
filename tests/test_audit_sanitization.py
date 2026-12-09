@@ -1,5 +1,12 @@
 import importlib.util
+from contextlib import redirect_stdout
+from io import StringIO
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 from pathlib import Path
 
@@ -18,6 +25,44 @@ audit_mod = load_module("audit_sanitization", "scripts/audit-sanitization.py")
 
 
 class TestAuditSanitization(unittest.TestCase):
+    def test_direct_history_audit_rejects_an_export_without_git(self):
+        # 源码压缩包仍可扫描当前文件，但不能声称已验证完整历史。
+        with tempfile.TemporaryDirectory(dir=ROOT, prefix=".tmp-audit-export-") as tmp:
+            with patch.object(audit_mod, "ROOT", Path(tmp)), redirect_stdout(StringIO()):
+                with patch.object(sys, "argv", ["audit", "--check-git-history"]):
+                    self.assertNotEqual(audit_mod.main(), 0)
+                with patch.object(sys, "argv", ["audit"]):
+                    self.assertEqual(audit_mod.main(), 0)
+
+    @unittest.skipUnless(shutil.which("git"), "需要 Git")
+    def test_direct_history_audit_fails_if_git_cannot_read_a_ref(self):
+        with tempfile.TemporaryDirectory(dir=ROOT, prefix=".tmp-audit-git-") as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / ".git/refs/heads/example").write_text("a" * 40 + "\n", encoding="ascii")
+            with patch.object(audit_mod, "ROOT", repo), redirect_stdout(StringIO()):
+                with patch.object(sys, "argv", ["audit", "--check-git-history"]):
+                    self.assertNotEqual(audit_mod.main(), 0)
+
+    def test_only_release_lock_digest_column_allows_checksum(self):
+        digest = "ab" * 32
+        valid = f"caddy\tarm64\tv2.11.9\t{digest}\n"
+        lock_label = "deploy/bare-metal.lock.tsv"
+        findings: list[str] = []
+        audit_mod.scan_text(lock_label, valid, findings)
+        self.assertEqual(findings, [])
+        audit_mod.scan_text(lock_label, f"token={digest}\n", findings)
+        audit_mod.scan_text("sample.txt", valid, findings)
+        self.assertEqual(sum("Potential 32+ hex secret" in item for item in findings), 2)
+        history: list[str] = []
+        audit_mod.scan_text(
+            "git-history",
+            f"diff --git a/{lock_label} b/{lock_label}\n+{valid}"
+            f"diff --git a/sample.txt b/sample.txt\n+{valid}",
+            history, allow_git_hashes=True,
+        )
+        self.assertEqual(len(history), 1)
+
     def test_allows_rfc5737_public_dns_fakeip_and_browser_ua(self):
         clean_sample = (
             "VPS_IP=203.0.113.10\n"
