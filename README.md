@@ -61,6 +61,7 @@ python3 scripts/render-configs.py --example-check --output-dir .tmp-edgeguard-pr
 | --- | --- |
 | UDP 暂时中断 · 12 月 8 日 | **5/5** 轮新请求切到 TCP，恢复后回到 UDP。首次成功请求的中位时间：切换 **25.38 秒**，回切 **13.84 秒**。 |
 | UDP 仍可用、但较慢 · 12 月 9 日 | 注入时延后，完整请求中位 UDP **1.827 秒**、TCP **1.100 秒**。默认顺序策略仍走 UDP；隔离的时延策略改走 TCP，撤掉时延后切回。该策略是实验候选。 |
+| 核对每笔请求的路径 · 12 月 9 日 | [隔离演练](docs/FAILOVER_REHEARSAL.md)通过 Mihomo 连接记录证实两种策略都完成 **UDP → TCP → UDP**。默认顺序策略的首笔 TCP、恢复后首笔 UDP 分别在 **20.63 秒、6.69 秒**完成。 |
 
 [查看采样口径、组件版本与复核方法 →](docs/RUNTIME_EVIDENCE.md) · [历史基准](docs/BENCHMARKS.md)
 
@@ -72,7 +73,7 @@ python3 scripts/render-configs.py --example-check --output-dir .tmp-edgeguard-pr
 | --- | --- |
 | 部署与导入 | [裸机 / 既有 Caddy](docs/DEPLOYMENT.md) · [sing-box](client/sing-box/README.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) |
 | 选传输、加备用节点 | [WebSocket 与 XHTTP](docs/TRANSPORTS.md) · [主备 VPS](docs/MULTI_NODE.md) · [独立分流规则](rulesets/README.md) |
-| 检查、告警、处理故障 | [三路同目标对照](docs/LINE_DIAGNOSTICS.md) · [巡检与告警](docs/MONITORING.md) · [故障排查](docs/TROUBLESHOOTING.md) · [故障复盘](docs/POSTMORTEMS.md) |
+| 检查、告警、处理故障 | [三路同目标对照](docs/LINE_DIAGNOSTICS.md) · [自动回退演练](docs/FAILOVER_REHEARSAL.md) · [巡检与告警](docs/MONITORING.md) · [故障排查](docs/TROUBLESHOOTING.md) · [故障复盘](docs/POSTMORTEMS.md) |
 | 了解边界和版本 | [架构](docs/ARCHITECTURE.md) · [安全边界](docs/SECURITY.md) · [候选发布状态](docs/RELEASE_STATUS.md) · [本地验收](docs/LOCAL_VALIDATION.md) · [变更日志](CHANGELOG.md) |
 | 报告问题或贡献 | [贡献指南](CONTRIBUTING.md) · [脱敏清单](docs/PRIVACY_CHECKLIST.md) · [品牌与分享](docs/BRAND.md) |
 

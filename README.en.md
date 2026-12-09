@@ -61,6 +61,7 @@ Use Ubuntu 22.04/24.04 or Debian 12 (`amd64` / `arm64`) with a public IPv4. Poin
 | --- | --- |
 | Brief UDP interruption · December 8 | In **5/5** rounds, new requests switched to TCP and switched back to UDP on recovery. Median time to the first success: **25.38 s** out, **13.84 s** back. |
 | UDP still reachable, but slower · December 9 | With added delay, full request medians were **1.827 s** over UDP and **1.100 s** over TCP. The default ordered policy stayed on UDP; an isolated latency-based policy selected TCP, then returned to UDP when the delay was removed. That policy was an experimental candidate. |
+| Per-request route evidence · December 9 | An [isolated rehearsal](docs/FAILOVER_REHEARSAL.md) used Mihomo connection records to confirm **UDP → TCP → UDP** under both policies. For ordered failover, the first TCP success took **20.63 s** after the cut; the first UDP success took **6.69 s** after restore. |
 
 [Read test conditions, versions, and verification steps →](docs/RUNTIME_EVIDENCE.md) · [Historical benchmarks](docs/BENCHMARKS.md)
 
@@ -72,7 +73,7 @@ These observations apply to the tested site, client, and windows. Upgrade counts
 | --- | --- |
 | Deploy and import profiles | [Bare metal / existing Caddy](docs/DEPLOYMENT.md) · [sing-box](client/sing-box/README.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) |
 | Choose a transport or add a VPS | [WebSocket and XHTTP](docs/TRANSPORTS.md) · [Primary and backup nodes](docs/MULTI_NODE.md) · [Standalone rulesets](rulesets/README.md) |
-| Inspect, monitor, or troubleshoot | [Three-path comparison](docs/LINE_DIAGNOSTICS.md) · [Health checks and alerts](docs/MONITORING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Postmortems](docs/POSTMORTEMS.md) |
+| Inspect, monitor, or troubleshoot | [Three-path comparison](docs/LINE_DIAGNOSTICS.md) · [Failover rehearsal](docs/FAILOVER_REHEARSAL.md) · [Health checks and alerts](docs/MONITORING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Postmortems](docs/POSTMORTEMS.md) |
 | Understand limits and versions | [Architecture](docs/ARCHITECTURE.md) · [Security boundaries](docs/SECURITY.md) · [Candidate release status](docs/RELEASE_STATUS.md) · [Local validation](docs/LOCAL_VALIDATION.md) · [Changelog](CHANGELOG.md) |
 | Report a problem or contribute | [Contributing](CONTRIBUTING.md) · [Sanitization checklist](docs/PRIVACY_CHECKLIST.md) · [Brand and sharing](docs/BRAND.md) |
 

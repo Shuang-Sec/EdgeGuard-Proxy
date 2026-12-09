@@ -189,8 +189,10 @@ python3 scripts/verify-client.py \
   --dns-rounds 20 \
   --check-csp
 
-# 2. （可选）28 秒自清理 UDP 黑洞混沌测试，亲自验证自动切 TCP 443 与自动回切
-python3 scripts/chaos-udp-failover.py \
-  --ssh-target <user>@<YOUR_VPS_IP> \
-  --expected-vps-ip <YOUR_VPS_IP>
+# 2. （可选）在客户端验证 UDP 中断、TCP 接管及回切
+python3 scripts/rehearse-failover.py \
+  --profile dist/client/windows-clash-verge/profile.yaml \
+  --url https://probe.example.com/health --json
 ```
+
+用自己的 HTTPS 小响应作为探测目标。见[回退演练与读数说明](FAILOVER_REHEARSAL.md)；演练在临时核心上进行。

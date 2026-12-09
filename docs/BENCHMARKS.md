@@ -30,7 +30,7 @@
 
 ## 3. 真实 28 秒 UDP 黑洞混沌演练实录
 
-通过 `scripts/chaos-udp-failover.py` 在 VPS 对测试客户端 IP 的 `UDP 24443–25443` 注入 28 秒 `DROP` 规则（完全模拟运营商深夜静默黑洞，SSH TCP 22 与 Caddy TCP 443 不受影响）：
+历史记录：当时在 VPS 上对测试客户端的 UDP 入口注入 28 秒中断，再查看客户端组成员和出口响应。这个窗口只复现了受控中断；组成员和出口 IP 无法绑定到每一笔请求。现在请用[本机隔离回退演练](FAILOVER_REHEARSAL.md)；下方是留档，非操作说明：
 
 ```text
 [PRE] Initial groups: Auto-Failover=Primary-Hysteria2 | AI=Auto-Failover | PROXY=Auto-Failover
@@ -46,7 +46,7 @@
 [SUMMARY] switched_to_vless=True (ip=203.0.113.10) | recovered_to_hy2=True
 ```
 
-**本次结果**：黑洞注入后 **`12.2 s`** 自动切至 TCP 443，解除后 **`20.9 s`** 自动回切 Hysteria 2。成功返回的出口 IPv4 样本均为 `203.0.113.10`（脱敏）；探测超时时未获得出口样本。
+**历史观测**：中断后 **`12.2 s`** 策略组显示 TCP，解除后 **`20.9 s`** 策略组显示 Hysteria 2。成功返回的出口 IPv4 样本均为 `203.0.113.10`（脱敏）；探测超时时未获得出口样本。
 
 ---
 

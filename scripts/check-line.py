@@ -3,31 +3,22 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
-from copy import deepcopy
-from datetime import datetime, timezone
 import json
 import math
 import os
 from pathlib import Path
 import shutil
-import socket
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
-from urllib.parse import urlsplit
 
 import yaml
 
+from edgeguard_line import NODE_PAIRS, isolated_mihomo, read_profile, select_tunnels, target_url, utc_now
+
 
 ROUTES = ("direct", "udp", "tcp")
-NODE_PAIRS = {
-    # 移动端模板的主 UDP 节点使用端口跳跃，固定端口条目不代表备用 VPS。
-    "primary": (("Primary-Hysteria2", "Primary-Hy2-PortHop"), ("Fallback-VLESS-TCP443",)),
-    "backup": (("Backup-Node-Hysteria2",), ("Backup-Node-VLESS-TCP443",)),
-}
 ROUTE_LABELS = {"direct": "直连", "udp": "Hysteria 2 / UDP", "tcp": "VLESS / TCP"}
 SIGNALS = {
     "udp_slower": "固定 UDP 多轮慢于固定 TCP",
@@ -41,17 +32,9 @@ SIGNALS = {
 }
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
 def valid_target(raw: str) -> str:
     try:
-        u = urlsplit(raw)
-        if (u.scheme != "https" or not u.hostname or u.username is not None or
-                u.password is not None or u.fragment or u.port == 0 or
-                any(c.isspace() or ord(c) < 32 for c in raw)):
-            raise ValueError
+        target_url(raw)
     except ValueError:
         raise argparse.ArgumentTypeError("目标必须是无用户信息或片段的 HTTPS URL") from None
     return raw
@@ -59,25 +42,7 @@ def valid_target(raw: str) -> str:
 
 def prepare_profile(profile: dict, node: str, ports: dict) -> tuple[dict, str]:
     """从已生成配置中提取一对节点；只创建回环入口，不继承日常运行设置。"""
-    proxies = profile.get("proxies") if isinstance(profile, dict) else None
-    if not isinstance(proxies, list) or not all(isinstance(p, dict) for p in proxies):
-        raise ValueError("需要 EdgeGuard 直接生成、内含 proxies 的 Mihomo YAML。")
-    selected = []
-    for aliases, kind in zip(NODE_PAIRS[node], ("hysteria2", "vless")):
-        matches = [p for p in proxies if p.get("name") in aliases]
-        if len(matches) != 1 or matches[0].get("type") != kind:
-            raise ValueError("选中的节点缺少唯一的 Hysteria 2 / VLESS 后备通道。")
-        spec = matches[0]
-        if spec.get("skip-cert-verify", False) is not False or spec.get("dialer-proxy"):
-            raise ValueError("线路采样要求验证 TLS 且不经额外的中转节点。")
-        selected.append(deepcopy(spec))
-    udp, tcp = selected
-    if (not isinstance(udp.get("server"), str) or not udp["server"] or
-            udp["server"] != tcp.get("server")):
-        raise ValueError("配置中的两条通道没有指向同一服务器。")
-    transport = tcp.get("network")
-    if tcp.get("tls") is not True or transport not in ("ws", "xhttp"):
-        raise ValueError("需要启用 TLS 的 WebSocket 或 XHTTP 后备通道。")
+    selected, transport = select_tunnels(profile, node)
     return {
         "mode": "rule", "allow-lan": False, "log-level": "error",
         "proxies": selected,
@@ -202,56 +167,23 @@ def summarize(rounds: list[dict], threshold: int, requested: int) -> tuple[dict,
 def capture(profile: dict, node: str, mihomo: str, curl: str, url: str,
             count: int, interval: float, timeout: float, expected: int) -> tuple[list[dict], str]:
     rows = []
-    with tempfile.TemporaryDirectory(prefix="edgeguard-line-") as tmp:
-        config = Path(tmp) / "line.yaml"
-        with ExitStack() as sockets:
-            ports = {}
-            for key in ("udp", "tcp"):
-                sock = sockets.enter_context(socket.socket())
-                sock.bind(("127.0.0.1", 0))
-                ports[key] = sock.getsockname()[1]
-            isolated, transport = prepare_profile(profile, node, ports)
-            fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as writer:
-                yaml.safe_dump(isolated, writer, sort_keys=False)
-        core = subprocess.Popen([mihomo, "-d", tmp, "-f", str(config)],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with isolated_mihomo(
+        mihomo, ("udp", "tcp"), lambda ports: prepare_profile(profile, node, ports),
+    ) as (ports, transport, core):
         try:
-            start_by = time.monotonic() + 8
-            pending = set(ports.values())
-            while pending and core.poll() is None and time.monotonic() < start_by:
-                for port in tuple(pending):
-                    try:
-                        with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                            pending.remove(port)
-                    except OSError:
-                        pass
-                if pending:
-                    time.sleep(0.05)
-            if pending or core.poll() is not None:
-                raise RuntimeError("临时 Mihomo 未能启动两条回环入口；检查核心版本及节点配置。")
-            try:
-                with ThreadPoolExecutor(max_workers=3) as executor:
-                    for i in range(count):
-                        if core.poll() is not None:
-                            break
-                        began = utc_now()
-                        jobs = {key: executor.submit(probe, curl, url, ports.get(key), expected, timeout)
-                                for key in ROUTES}
-                        rows.append({"round": i + 1, "utc": began,
-                                     **{key: result.result() for key, result in jobs.items()}})
-                        if i + 1 < count:
-                            time.sleep(interval)
-            except KeyboardInterrupt:
-                pass  # 已完成轮次仍然可以输出，汇总会标记未完成。
-        finally:
-            if core.poll() is None:
-                core.terminate()
-                try:
-                    core.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    core.kill()
-                    core.wait()
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                for i in range(count):
+                    if core.poll() is not None:
+                        break
+                    began = utc_now()
+                    jobs = {key: executor.submit(probe, curl, url, ports.get(key), expected, timeout)
+                            for key in ROUTES}
+                    rows.append({"round": i + 1, "utc": began,
+                                 **{key: result.result() for key, result in jobs.items()}})
+                    if i + 1 < count:
+                        time.sleep(interval)
+        except KeyboardInterrupt:
+            pass  # 已完成轮次仍然可以输出，汇总会标记未完成。
     return rows, transport
 
 
@@ -277,11 +209,7 @@ def main() -> int:
     try:
         if not mihomo or not curl:
             raise RuntimeError("请安装 curl 并提供可执行的 Mihomo 核心。")
-        with args.profile.open("rb") as stream:
-            payload = stream.read(2 * 1024 * 1024 + 1)
-        if len(payload) > 2 * 1024 * 1024:
-            raise RuntimeError("客户端配置超过 2 MiB；请提供生成器的单份配置。")
-        profile = yaml.safe_load(payload)
+        profile = read_profile(args.profile)
         rows, transport = capture(profile, args.node, mihomo, curl, args.url, args.rounds,
                                   args.interval, args.timeout, args.status)
     except (OSError, yaml.YAMLError, UnicodeError, KeyboardInterrupt):

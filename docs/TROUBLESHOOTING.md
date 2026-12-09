@@ -26,8 +26,10 @@ sudo bash scripts/healthcheck-server.sh --hours 24
 ```
 观察以下三项输出：
 - `xray-fallback : active (RAM=... MB, transport=ws|xhttp)`（内存通常 `< 15 MB`）
-- `Last 24h Fallback: xray_errors=0, real_failover_sessions=<N>`（`N > 0` 说明过去 24 小时内确实自动帮你顶住了 `N` 次 UDP 抖动/黑洞）
+- `Last 24h Fallback: xray_errors=0, real_failover_sessions=<N>`（切换路径的线索；服务器上的后备连接不能区分客户端自动选路和手动选择）
 - `Masquerade Probe : GET / -> HTTP 200 | plain GET fallback-path -> HTTP 404`（确认伪装站与防主动探测正常）
+
+要确认自动策略确实切到了 TCP，再回到 UDP，运行[本机隔离回退演练](FAILOVER_REHEARSAL.md)。它把成功的请求与临时核心的实际路径匹配。
 
 ---
 
