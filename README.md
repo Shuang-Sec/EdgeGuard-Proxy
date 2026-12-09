@@ -128,7 +128,7 @@ python3 scripts/verify-client.py --expected-vps-ip 203.0.113.10 --proxy-domain p
 | --- | --- |
 | 从零部署、导入或调整 DNS/TUN | [裸机部署](docs/DEPLOYMENT.md) · [Sing-box 客户端](client/sing-box/README.md) |
 | 选择传输、编排或增加一台 VPS | [WS 与 XHTTP](docs/TRANSPORTS.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) · [主备节点](docs/MULTI_NODE.md) |
-| 运维、告警和处理异常 | [只读巡检与可选告警](docs/MONITORING.md) · [故障排查](docs/TROUBLESHOOTING.md) |
+| 运维、告警和处理异常 | [只读巡检与可选告警](docs/MONITORING.md) · [诊断结果与退出码](docs/OBSERVATIONS.md) · [故障排查](docs/TROUBLESHOOTING.md) |
 | 复用分流规则 | [独立规则集](rulesets/README.md)；DNS 和 TUN 仍需按客户端环境配置 |
 | 理解能力边界与验证结果 | [架构](docs/ARCHITECTURE.md) · [最新运行记录](docs/RUNTIME_EVIDENCE.md) · [历史基准](docs/BENCHMARKS.md) · [故障复盘](docs/POSTMORTEMS.md) |
 | 提交问题、贡献或分享项目 | [贡献指南](CONTRIBUTING.md) · [发布前脱敏检查](docs/PRIVACY_CHECKLIST.md) · [变更日志](CHANGELOG.md) · [品牌与分享](docs/BRAND.md) |

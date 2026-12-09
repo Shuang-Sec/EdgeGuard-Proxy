@@ -128,7 +128,7 @@ The script contacts external test services and prints IP addresses and diagnosti
 | --- | --- |
 | Install from scratch, import a profile, or adjust DNS/TUN | [Native installation](docs/DEPLOYMENT.md) · [Sing-box client guide](client/sing-box/README.md) |
 | Choose a transport, automate deployment, or add a second VPS | [WS vs. XHTTP](docs/TRANSPORTS.md) · [Docker Compose](deploy/docker/README.md) · [Ansible](deploy/ansible/README.md) · [Primary and backup nodes](docs/MULTI_NODE.md) |
-| Check service health, set up alerts, or resolve a problem | [Health checks and optional alerts](docs/MONITORING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Check service health, set up alerts, or resolve a problem | [Health checks and optional alerts](docs/MONITORING.md) · [Diagnostic results and exit codes](docs/OBSERVATIONS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | Reuse the routing rules | [Standalone rule sets](rulesets/README.md). Configure DNS and TUN for your client separately. |
 | Understand the design, evidence, and limitations | [Architecture](docs/ARCHITECTURE.md) · [Latest runtime record](docs/RUNTIME_EVIDENCE.md) · [Historical benchmarks](docs/BENCHMARKS.md) · [Incident notes](docs/POSTMORTEMS.md) |
 | Report a problem, contribute or share the project | [Contributing](CONTRIBUTING.md) · [Publication privacy checklist](docs/PRIVACY_CHECKLIST.md) · [Changelog](CHANGELOG.md) · [Brand and sharing](docs/BRAND.md) |

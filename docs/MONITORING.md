@@ -23,7 +23,9 @@ EdgeGuard-Proxy 坚持个人单机极简哲学，不引入 Prometheus / Grafana 
    - 首次故障立即推送；
    - 同一告警在冷却期内（默认 `ALERT_COOLDOWN_MINUTES=360` = 6 小时）静默抑制，杜绝每 15 分钟刷屏；
    - 一旦新增其他故障或级别升级（指纹变化），立即突破冷却推送；
-   - 全部指标恢复健康后，发送一次 `[EdgeGuard-Proxy RECOVERED]` 恢复通知（可通过 `ALERT_NOTIFY_RECOVERY=false` 关闭）。
+   - 收到完整巡检报告、且全部指标恢复健康后，发送一次 `[EdgeGuard-Proxy RECOVERED]`（可通过 `ALERT_NOTIFY_RECOVERY=false` 关闭）。
+
+   如采集超时、命令失败、JSON 不完整或命令退出码与报告矛盾，告警器以退出码 **2** 记录 `status=report_unavailable`，不发恢复通知，并保留上次告警状态。可在本机运行 `journalctl -u edgeguard-monitor.service -n 20 --no-pager` 查看。自定义采集器应保留内置巡检的五个服务状态、布尔 `healthy`、证书天数、兜底次数、Xray 错误计数、UDP 接收缓冲错误计数和首页 HTTP 读数；未配置首页时该读数为 `skipped`。内置巡检以 0 表示健康，1 表示已取得异常报告。
 3. **强制 HTTPS 传输**：默认拒绝明文 `http://` Webhook 地址，防止令牌明文泄露。
 
 ---

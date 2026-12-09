@@ -20,6 +20,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -104,32 +105,27 @@ def measure_download_mbps(
 
 
 def fetch_vps_udp_telemetry(ssh_host: str, timeout: int = 15) -> dict[str, Any]:
-    """Read-only collection of VPS sysctl rmem_max, UdpRcvbufErrors, and 24h fallback count."""
-    remote_cmd = (
-        "python3 -c '"
-        "import json, subprocess; "
-        "def sh(c): return subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip(); "
-        "rmem=int(sh(\"sysctl -n net.core.rmem_max 2>/dev/null\") or 0); "
-        "wmem=int(sh(\"sysctl -n net.core.wmem_max 2>/dev/null\") or 0); "
-        "cc=sh(\"sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null\") or \"unknown\"; "
-        "err_s=sh(\"nstat -az UdpRcvbufErrors 2>/dev/null | awk /UdpRcvbufErrors/{print\\\\ \\$2}\"); "
-        "udp_err=int(err_s) if err_s.isdigit() else 0; "
-        "print(json.dumps({\"rmem_max\":rmem,\"wmem_max\":wmem,\"tcp_cc\":cc,\"udp_rcvbuf_errors\":udp_err}))"
-        "'"
-    )
+    """只读 Linux procfs；读取失败不能贡献一个虚构的零计数。"""
+    remote_cmd = ("cat /proc/sys/net/core/rmem_max /proc/sys/net/core/wmem_max "
+                  "/proc/sys/net/ipv4/tcp_congestion_control /proc/net/snmp")
     try:
         proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ssh_host, remote_cmd],
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", ssh_host, remote_cmd],
             capture_output=True,
             text=True,
             timeout=timeout,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
             return {"ok": False, "error": f"ssh_rc_{proc.returncode}"}
-        data = json.loads(proc.stdout.strip())
-        data["ok"] = True
-        return data
-    except Exception as exc:
+        rmem, wmem, cc, *lines = proc.stdout.splitlines()
+        cols, values = [line.split()[1:] for line in lines if line.startswith("Udp:")]
+        errs = int(dict(zip(cols, values, strict=True))["RcvbufErrors"])
+        rmem, wmem = int(rmem), int(wmem)
+        if min(rmem, wmem) <= 0 or errs < 0 or not cc.strip():
+            raise ValueError("incomplete procfs sample")
+        return {"ok": True, "rmem_max": rmem, "wmem_max": wmem, "tcp_cc": cc.strip(),
+                "udp_rcvbuf_errors": errs}
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
         return {"ok": False, "error": type(exc).__name__}
 
 
@@ -223,8 +219,11 @@ def apply_caps_to_env(env_path: Path, caps: dict[str, int]) -> Path:
     """Safely back up `.env` and update only the 6 Brutal bandwidth keys."""
     if not env_path.is_file():
         raise FileNotFoundError(f".env file not found: {env_path}")
-    backup_path = env_path.with_name(f"{env_path.name}.bak-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}")
-    shutil.copy2(env_path, backup_path)
+    prefix = f"{env_path.name}.bak-{datetime.datetime.now():%Y%m%d-%H%M%S}-"
+    with tempfile.NamedTemporaryFile(dir=env_path.parent, prefix=prefix, delete=False) as backup:
+        backup_path = Path(backup.name)
+        with env_path.open("rb") as original:
+            shutil.copyfileobj(original, backup)
 
     remaining = {k: str(v) for k, v in caps.items()}
     new_lines: list[str] = []
@@ -232,15 +231,25 @@ def apply_caps_to_env(env_path: Path, caps: dict[str, int]) -> Path:
         stripped = line.strip()
         if stripped and not stripped.startswith("#") and "=" in stripped:
             key = stripped.split("=", 1)[0].strip()
-            if key in remaining:
-                new_lines.append(f"{key}={remaining.pop(key)}")
+            if key in caps:
+                if key in remaining:
+                    new_lines.append(f"{key}={remaining.pop(key)}")
                 continue
         new_lines.append(line)
     for k, v in remaining.items():
         new_lines.append(f"{k}={v}")
 
-    with open(env_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(new_lines) + "\n")
+    with tempfile.NamedTemporaryFile(dir=env_path.parent, delete=False, mode="w",
+                                     encoding="utf-8", newline="\n") as f:
+        staged = Path(f.name)
+        try:
+            f.write("\n".join(new_lines) + "\n")
+            f.close()
+            shutil.copymode(env_path, staged)
+            os.replace(staged, env_path)
+        finally:
+            f.close()
+            staged.unlink(missing_ok=True)
     return backup_path
 
 
@@ -275,9 +284,10 @@ def main() -> int:
     if args.simulate_json:
         sim = json.loads(Path(args.simulate_json).read_text(encoding="utf-8-sig"))
         baseline = sim.get("baseline", {"loss_pct": 0.0, "jitter_ms": 0.0, "median_rtt_ms": 0.0})
-        dl = sim.get("download", {"ok": True, "mbps": 0.0})
-        delta_err = int(sim.get("delta_udp_rcvbuf_errors", 0))
-        rmem_max = int(sim.get("rmem_max", 16777216))
+        dl = sim.get("download", {"ok": False, "skipped": True})
+        telemetry_status = "simulated"
+        delta_err = sim.get("delta_udp_rcvbuf_errors")
+        rmem_max = sim.get("rmem_max")
         fb_24h = int(sim.get("fallback_24h_sessions", args.fallback_24h))
     else:
         vps_before = fetch_vps_udp_telemetry(args.vps_ssh) if args.vps_ssh else {}
@@ -292,25 +302,34 @@ def main() -> int:
             else measure_download_mbps(f"https://speed.cloudflare.com/__down?bytes={args.bytes}", proxy=args.proxy)
         )
         vps_after = fetch_vps_udp_telemetry(args.vps_ssh) if args.vps_ssh else {}
-        delta_err = 0
-        rmem_max = 16777216
+        telemetry_status = "unavailable" if args.vps_ssh else "not_requested"
+        delta_err = rmem_max = None
         if vps_before.get("ok") and vps_after.get("ok"):
-            delta_err = max(0, int(vps_after["udp_rcvbuf_errors"]) - int(vps_before["udp_rcvbuf_errors"]))
-            rmem_max = int(vps_after.get("rmem_max", 16777216))
+            change = vps_after["udp_rcvbuf_errors"] - vps_before["udp_rcvbuf_errors"]
+            telemetry_status = "measured" if change >= 0 else "counter_reset"
+            delta_err = change if change >= 0 else None
+            rmem_max = vps_after["rmem_max"]
         fb_24h = args.fallback_24h
 
     rec = recommend_brutal_profile(
         isp_down_mbps=args.isp_down,
         isp_up_mbps=args.isp_up,
         vps_bw_mbps=args.vps_bw,
-        measured_down_mbps=float(dl.get("mbps", 0.0)),
+        measured_down_mbps=float(dl.get("mbps", 0.0)) if dl.get("ok") else 0.0,
         loss_pct=float(baseline.get("loss_pct", 0.0)),
         jitter_ms=float(baseline.get("jitter_ms", 0.0)),
-        delta_udp_rcvbuf_errors=delta_err,
+        delta_udp_rcvbuf_errors=int(delta_err or 0),
         fallback_24h_sessions=fb_24h,
-        rmem_max=rmem_max,
+        rmem_max=int(rmem_max or 0),
     )
 
+    # 无网络读数时仍可查看带宽预算，但不能把它写成实测结论或覆盖现有配置。
+    observed = bool(dl.get("ok") or baseline.get("ok") or delta_err is not None or fb_24h > 0)
+    if not observed and not baseline.get("samples"):
+        rec["risk_tier"] = "UNMEASURED"
+        rec["reasons"] = ["Capacity estimate only; no usable observations were supplied."]
+    if args.apply and not observed:
+        parser.error("No usable observations; settings were left unchanged.")
     applied_backup = ""
     if args.apply:
         env_p = Path(args.env)
@@ -324,7 +343,8 @@ def main() -> int:
         "inputs": {"isp_down_mbps": args.isp_down, "isp_up_mbps": args.isp_up, "vps_bw_mbps": args.vps_bw},
         "baseline_probe": baseline,
         "download_sweep": dl,
-        "vps_telemetry": {"delta_udp_rcvbuf_errors": delta_err, "rmem_max": rmem_max, "fallback_24h_sessions": fb_24h},
+        "vps_telemetry": {"status": telemetry_status, "delta_udp_rcvbuf_errors": delta_err,
+                          "rmem_max": rmem_max, "fallback_24h_sessions": fb_24h},
         "recommendation": rec,
         "applied": args.apply,
         "backup_env": applied_backup,
@@ -345,7 +365,9 @@ def main() -> int:
                 f"  Download Sweep     : ok={dl.get('ok')} | speed={dl.get('mbps', 0)} Mbps | "
                 f"ttfb={dl.get('ttfb_ms', 0)}ms"
             )
-        print(f"  VPS Telemetry      : rmem_max={rmem_max} | delta_UdpRcvbufErrors=+{delta_err} | 24h_fallbacks={fb_24h}")
+        delta_text = f"+{delta_err}" if delta_err is not None else "n/a"
+        print(f"  VPS Telemetry      : {telemetry_status} | rmem_max={rmem_max or 'n/a'} | "
+              f"delta_UdpRcvbufErrors={delta_text} | 24h_fallbacks={fb_24h}")
         print(f"  Risk Assessment    : {rec['risk_tier']}")
         print("  Recommended `.env` Caps:")
         print(f"    SERVER_UP_MBPS={caps['SERVER_UP_MBPS']} / SERVER_DOWN_MBPS={caps['SERVER_DOWN_MBPS']}")

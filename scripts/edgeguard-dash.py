@@ -16,6 +16,7 @@ Security & Privacy Design:
 """
 
 import argparse
+from functools import partial
 import hmac
 import html
 import ipaddress
@@ -296,7 +297,7 @@ def collect_snapshot(client: ControllerClient | None, ai_domains: list[str]) -> 
             "endpoint": "not-found",
             "error": "No running Clash Verge / Mihomo / Sing-box controller detected. Pass --api-url http://127.0.0.1:9090 or start your client.",
             "groups": {},
-            "proxies": {},
+            "nodes": {},
             "traffic": audit_connections({}, ai_domains),
         }
 
@@ -350,7 +351,7 @@ def collect_snapshot(client: ControllerClient | None, ai_domains: list[str]) -> 
             "timestamp": ts,
             "endpoint": client.display_endpoint,
             "core_version": str(ver.get("version", "unknown")),
-            "mode": str(cfg_raw.get("mode", "rule")),
+            "mode": str(cfg_raw.get("mode", "unknown")),
             "groups": groups,
             "nodes": node_stats,
             "traffic": traffic,
@@ -430,14 +431,16 @@ def run_quick_leak_audit(expected_vps_ip: str = "") -> dict[str, Any]:
 
     # 3. IPv6 AAAA & literal block
     aaaa_blocked = True
+    resolver_unavailable = False
     for h in ("claude.ai", "api6.ipify.org"):
         try:
             socket.getaddrinfo(h, 443, socket.AF_INET6)
             aaaa_blocked = False
-        except socket.gaierror:
-            pass
+        except socket.gaierror as exc:
+            if exc.errno not in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)):
+                resolver_unavailable = True
 
-    lit_v6_blocked = True
+    lit_v6_status = "unavailable"
     try:
         v6p = subprocess.run(
             [curl_exe, "-6", "-k", "--max-time", "3", "-sS", "https://[2606:4700:4700::1111]/cdn-cgi/trace"],
@@ -445,9 +448,9 @@ def run_quick_leak_audit(expected_vps_ip: str = "") -> dict[str, Any]:
             text=True,
             timeout=5,
         )
-        lit_v6_blocked = v6p.returncode != 0
-    except Exception:
-        lit_v6_blocked = True
+        lit_v6_status = {0: "IPV6_LITERAL_LEAK", 7: "could not connect"}.get(v6p.returncode, "unavailable")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
     # 4. UDP STUN reflection (retry across two well-known STUN servers for resilience under UDP jitter)
     stun_ip = ""
@@ -480,13 +483,14 @@ def run_quick_leak_audit(expected_vps_ip: str = "") -> dict[str, Any]:
         },
         {
             "name": "IPv6 AAAA DNS Block",
-            "pass": aaaa_blocked,
-            "detail": "blocked" if aaaa_blocked else "AAAA_LEAK_DETECTED",
+            "pass": aaaa_blocked and not resolver_unavailable,
+            "detail": ("AAAA_LEAK_DETECTED" if not aaaa_blocked else
+                       "resolver unavailable" if resolver_unavailable else "no address returned"),
         },
         {
             "name": "Literal IPv6 Packet Block",
-            "pass": lit_v6_blocked,
-            "detail": "blocked" if lit_v6_blocked else "IPV6_LITERAL_LEAK",
+            "pass": lit_v6_status == "could not connect",
+            "detail": lit_v6_status,
         },
         {
             "name": "UDP STUN / WebRTC Parity",
@@ -709,6 +713,7 @@ def create_dashboard_server(
     client: ControllerClient | None,
     ai_domains: list[str],
     expected_vps_ip: str = "",
+    rediscover=None,
 ) -> tuple[ThreadingHTTPServer, str]:
     safe_host = validate_loopback_bind(bind_host)
     csrf_token = secrets.token_urlsafe(24)
@@ -733,12 +738,17 @@ def create_dashboard_server(
             self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802
+            nonlocal client
             path = urllib.parse.urlsplit(self.path).path
             if path == "/" or path == "/index.html":
                 self._send_bytes(200, index_html, "text/html; charset=utf-8")
                 return
             if path == "/api/status":
+                if client is None:
+                    client = (rediscover or discover_controller)()
                 snap = collect_snapshot(client, ai_domains)
+                if not snap["connected"]:
+                    client = None  # 下次刷新时重试控制器发现。
                 self._send_bytes(200, json.dumps(snap, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             self._send_bytes(404, b'{"error":"not_found"}', "application/json; charset=utf-8")
@@ -777,7 +787,8 @@ def main() -> int:
     args = parser.parse_args()
 
     ai_domains = load_canonical_ai_domains()
-    client = discover_controller(api_url=args.api_url, secret=args.secret)
+    discover = partial(discover_controller, api_url=args.api_url, secret=args.secret)
+    client = discover()
 
     if args.tui:
         while True:
@@ -788,9 +799,10 @@ def main() -> int:
             else:
                 print(render_tui(snap, audit), flush=True)
             if args.watch <= 0:
-                break
+                return int(not snap["connected"] or (audit is not None and not audit["all_pass"]))
             time.sleep(args.watch)
-        return 0
+            if not snap["connected"]:
+                client = discover()
 
     try:
         srv, _ = create_dashboard_server(
@@ -799,6 +811,7 @@ def main() -> int:
             client=client,
             ai_domains=ai_domains,
             expected_vps_ip=args.expected_vps_ip,
+            rediscover=discover,
         )
     except (ValueError, OSError) as exc:
         print(f"ERROR: Cannot start local diagnostic dashboard: {exc}", file=sys.stderr)

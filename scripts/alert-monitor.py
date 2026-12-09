@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import shlex
@@ -84,6 +85,30 @@ def validate_webhook_url(url: str, allow_http: bool = False) -> str:
     return url
 
 
+def validate_health_report(report: object) -> None:
+    """只接受足以判定恢复的巡检读数，缺数据不能当作零故障。"""
+    if not isinstance(report, dict) or type(report.get("healthy")) is not bool:
+        raise ValueError("missing or invalid healthy flag")
+    services = report.get("services")
+    required = {"caddy", "hysteria2", "xray-fallback", "hysteria2-firewall", "sync-caddy-hysteria2-cert.timer"}
+    if not isinstance(services, dict) or not required.issubset(services):
+        raise ValueError("incomplete service readings")
+    for entry in services.values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("status"), str) or not entry["status"].strip():
+            raise ValueError("invalid service status")
+        ram = entry.get("ram_mb", 0)
+        if type(ram) not in (int, float) or not math.isfinite(ram) or ram < 0:
+            raise ValueError("invalid memory reading")
+    if type(report.get("tls_cert_days_remaining")) is not int:
+        raise ValueError("invalid certificate reading")
+    for key in ("real_fallback_sessions_in_window", "xray_errors_in_window", "kernel_udp_rcvbuf_errors"):
+        if type(report.get(key)) is not int or report[key] < 0:
+            raise ValueError("invalid counter")
+    http = report.get("masquerade_root_http")
+    if not isinstance(http, str) or (http != "skipped" and not re.fullmatch(r"[0-9]{3}", http)):
+        raise ValueError("invalid HTTP reading")
+
+
 def evaluate_alerts(
     report: dict[str, Any],
     cert_days_threshold: int = 15,
@@ -91,6 +116,7 @@ def evaluate_alerts(
     xray_errors_threshold: int = 5,
 ) -> list[dict[str, str]]:
     """Evaluate healthcheck JSON report against alert thresholds."""
+    validate_health_report(report)
     alerts: list[dict[str, str]] = []
 
     services = report.get("services", {})
@@ -425,9 +451,12 @@ def load_health_report(input_json: str | None, healthcheck_cmd: str) -> dict[str
     # healthcheck-server.sh returns exit code 1 when degraded, while still emitting valid JSON.
     proc = subprocess.run(cmd_parts, capture_output=True, text=True, timeout=60)
     stdout = proc.stdout.strip()
-    if not stdout:
-        raise RuntimeError(f"Healthcheck command produced no JSON output (exit={proc.returncode}).")
-    return json.loads(stdout)
+    if proc.returncode not in (0, 1) or not stdout:
+        raise ValueError("collector failed or produced no report")
+    report = json.loads(stdout)
+    if not isinstance(report, dict) or report.get("healthy") is not (proc.returncode == 0):
+        raise ValueError("collector exit status disagrees with report")
+    return report
 
 
 def load_state(state_path: Path | None) -> dict[str, Any]:
@@ -535,19 +564,19 @@ def main() -> int:
         print(f"[edgeguard-monitor] action=test alerts=1 sent={sent or ['none']} errors={errors or ['none']}")
         return 1 if errors else 0
 
-    report = load_health_report(args.input_json or None, args.healthcheck_cmd)
     cert_thresh = int(cfg.get("ALERT_CERT_DAYS_THRESHOLD") or 15)
     fb_thresh = int(cfg.get("ALERT_FALLBACK_24H_THRESHOLD") or 10)
     xray_err_thresh = int(cfg.get("ALERT_XRAY_ERRORS_THRESHOLD") or 5)
     cooldown_sec = int(cfg.get("ALERT_COOLDOWN_MINUTES") or 360) * 60
     notify_recovery = (cfg.get("ALERT_NOTIFY_RECOVERY") or "true").lower() in ("1", "true", "yes")
 
-    alerts = evaluate_alerts(
-        report,
-        cert_days_threshold=cert_thresh,
-        fallback_24h_threshold=fb_thresh,
-        xray_errors_threshold=xray_err_thresh,
-    )
+    try:
+        report = load_health_report(args.input_json or None, args.healthcheck_cmd)
+        alerts = evaluate_alerts(report, cert_thresh, fb_thresh, xray_err_thresh)
+    except (OSError, ValueError, OverflowError, subprocess.TimeoutExpired) as exc:
+        # 不发送恢复通知、不重写旧状态；原始错误可能带命令、文件或现场值。
+        print(f"[edgeguard-monitor] status=report_unavailable reason={type(exc).__name__}", file=sys.stderr)
+        return 2
 
     state_path = Path(args.state_file) if args.state_file else None
     prev_state = load_state(state_path)

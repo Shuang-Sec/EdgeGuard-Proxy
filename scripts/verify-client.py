@@ -48,7 +48,10 @@ def curl_get(url: str, timeout: int = 12, extra: list[str] | None = None) -> tup
     if extra:
         cmd.extend(extra)
     cmd.append(url)
-    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout + 2)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 125, "", type(exc).__name__
     return p.returncode, p.stdout.strip(), p.stderr.strip()
 
 
@@ -88,17 +91,10 @@ def check_live_csp() -> tuple[int, list[tuple[str, str]]]:
     ]
     doms: set[str] = set()
     for url in urls:
-        p = subprocess.run(
-            [
-                curl_bin(), "-sS", "-L", "-D", "-", "-o", os.devnull, "--max-time", "12",
-                "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-                url,
-            ],
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-        for line in p.stdout.splitlines():
+        rc, headers, _ = curl_get(url, extra=["-L", "-D", "-", "-o", os.devnull])
+        if rc:
+            return 0, []
+        for line in headers.splitlines():
             if line.lower().startswith("content-security-policy"):
                 for m in re.findall(r"(?:https?://|wss?://)?(?:\*\.)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)", line):
                     d = m.lower().strip(".")
@@ -116,7 +112,7 @@ def check_live_csp() -> tuple[int, list[tuple[str, str]]]:
             else:
                 leaks.append((d, ip))
         except OSError:
-            pass
+            leaks.append((d, "unavailable"))
     return ok, leaks
 
 
@@ -127,6 +123,8 @@ def main() -> int:
     parser.add_argument("--dns-rounds", type=int, default=10, help="Number of random-subdomain DNS leak checks")
     parser.add_argument("--check-csp", action="store_true", help="Also extract & audit live CSP domains from Claude/ChatGPT")
     args = parser.parse_args()
+    if args.dns_rounds < 1:
+        parser.error("--dns-rounds must be at least 1")
 
     failures = 0
 
@@ -150,7 +148,7 @@ def main() -> int:
         print("\n=== 1b. LIVE CSP THIRD-PARTY DOMAIN AUDIT ===")
         csp_ok, csp_leaks = check_live_csp()
         print(f"  Live CSP FakeIP: {csp_ok} OK | leaks={csp_leaks}")
-        if csp_leaks:
+        if not csp_ok or csp_leaks:
             failures += 1
 
     print("\n=== 2. EGRESS IP PARITY CHECK ===")
@@ -162,7 +160,7 @@ def main() -> int:
         rc, out, err = curl_get(u)
         m = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
         got_ip = m.get("ip")
-        status = "OK" if got_ip == args.expected_vps_ip else "MISMATCH"
+        status = "OK" if rc == 0 and got_ip == args.expected_vps_ip else "MISMATCH"
         print(f"  {u:44s} -> ip={got_ip} loc={m.get('loc')} [{status}]")
         if status != "OK":
             failures += 1
@@ -173,18 +171,26 @@ def main() -> int:
     geos: set[str] = set()
     cn_probes = ["www.baidu.com", "www.qq.com", "www.bilibili.com"]
     for i in range(args.dns_rounds):
-        cn_ip = socket.gethostbyname(cn_probes[i % len(cn_probes)])
+        try:
+            cn_ip = socket.gethostbyname(cn_probes[i % len(cn_probes)])
+        except OSError:
+            continue
         if cn_ip.startswith("198.18."):
             print(f"  WARN: Domestic domain {cn_probes[i % len(cn_probes)]} unexpectedly got FakeIP {cn_ip}")
         rc, raw, _ = curl_get(f"https://{os.urandom(16).hex()}.edns.ip-api.com/json")
         if rc == 0 and raw:
-            geo = json.loads(raw).get("dns", {}).get("geo", "unknown")
+            try:
+                geo = json.loads(raw)["dns"]["geo"]
+            except (TypeError, KeyError, ValueError):
+                continue
+            if not isinstance(geo, str) or geo.strip().lower() in ("", "unknown", "n/a"):
+                continue
             geos.add(geo)
             ok_rounds += 1
             if any(k in geo for k in ("China", "Beijing", "Shanghai", "Guangdong", "Shandong")):
                 cn_leaks += 1
     print(f"  Succeeded: {ok_rounds}/{args.dns_rounds} | China DNS leaks: {cn_leaks} | Geos: {sorted(geos)}")
-    if ok_rounds == 0 or cn_leaks > 0:
+    if ok_rounds != args.dns_rounds or cn_leaks > 0:
         failures += 1
 
     print("\n=== 4. IPv6 AAAA & LITERAL IPv6 BLOCK CHECK ===")
@@ -193,18 +199,20 @@ def main() -> int:
             socket.getaddrinfo(h, 443, socket.AF_INET6)
             print(f"  LEAK: AAAA resolved for {h}")
             failures += 1
-        except socket.gaierror:
-            print(f"  AAAA {h:18s} -> blocked (OK)")
-    lit_v6 = subprocess.run(
-        [curl_bin(), "-6", "-k", "--max-time", "4", "-sS", "https://[2606:4700:4700::1111]/cdn-cgi/trace"],
-        capture_output=True,
-        text=True,
-    )
-    if lit_v6.returncode == 0:
+        except socket.gaierror as exc:
+            if exc.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)):
+                print(f"  AAAA {h:18s} -> no address returned")
+            else:
+                print(f"  AAAA {h:18s} -> resolver unavailable")
+                failures += 1
+    rc, _, _ = curl_get("https://[2606:4700:4700::1111]/cdn-cgi/trace", timeout=4, extra=["-6", "-k"])
+    if rc == 0:
         print("  LEAK: Literal IPv6 connection succeeded!")
         failures += 1
     else:
-        print(f"  Literal IPv6 direct connect -> blocked (rc={lit_v6.returncode}, OK)")
+        print(f"  Literal IPv6 direct connect -> {'could not connect' if rc == 7 else 'inconclusive'} (rc={rc})")
+        if rc != 7:
+            failures += 1
 
     print("\n=== 5. UDP STUN / WebRTC REFLECTION CHECK ===")
     for sh, sp in [("stun.cloudflare.com", 3478), ("stun.l.google.com", 19302)]:
@@ -223,10 +231,13 @@ def main() -> int:
 
     if args.proxy_domain:
         print("\n=== 6. OWN VPS DIRECT CHECK ===")
-        resolved = socket.gethostbyname(args.proxy_domain)
+        try:
+            resolved = socket.gethostbyname(args.proxy_domain)
+        except OSError:
+            resolved = "unavailable"
         rc, code, _ = curl_get(f"https://{args.proxy_domain}/", extra=["-o", os.devnull, "-w", "%{http_code}"])
         print(f"  {args.proxy_domain} -> DNS={resolved} | HTTP={code}")
-        if resolved != args.expected_vps_ip or code != "200":
+        if rc or resolved != args.expected_vps_ip or code != "200":
             failures += 1
 
     print(f"\nSUMMARY: {'ALL CHECKS PASSED' if failures == 0 else f'{failures} CHECK(S) FAILED'}")

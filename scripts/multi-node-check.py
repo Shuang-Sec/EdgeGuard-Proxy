@@ -44,6 +44,12 @@ def parse_kv_pairs(raw: str) -> list[tuple[str, str]]:
 
 def summarize_node_report(label: str, report: dict[str, Any] | None, error: str = "") -> dict[str, Any]:
     safe_label = sanitize_label(label)
+    if report is not None:
+        svcs = report.get("services") if isinstance(report, dict) else None
+        if (not isinstance(svcs, dict) or not svcs or type(report.get("healthy")) is not bool
+                or any(not isinstance(s, dict) or not isinstance(s.get("status"), str)
+                       or not s["status"].strip() for s in svcs.values())):
+            report, error = None, "incomplete_report"
     if report is None:
         return {
             "node": safe_label,
@@ -114,9 +120,13 @@ def fetch_via_ssh(
                 timeout=timeout,
             )
             out = proc.stdout.strip()
+        if proc.returncode not in (0, 1):
+            return summarize_node_report(label, None, error=f"ssh_rc_{proc.returncode}")
         if not out:
             return summarize_node_report(label, None, error=f"ssh_empty_output_rc_{proc.returncode}")
         data = json.loads(out)
+        if not isinstance(data, dict) or data.get("healthy") is not (proc.returncode == 0):
+            return summarize_node_report(label, None, error="collector_status_mismatch")
         return summarize_node_report(label, data)
     except Exception as exc:
         return summarize_node_report(label, None, error=type(exc).__name__)
@@ -170,8 +180,11 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Emit machine-readable sanitized JSON summary")
     args = parser.parse_args()
 
-    ssh_pairs = parse_kv_pairs(args.ssh_nodes) if args.ssh_nodes else []
-    file_pairs = parse_kv_pairs(args.json_files) if args.json_files else []
+    try:
+        ssh_pairs = parse_kv_pairs(args.ssh_nodes)
+        file_pairs = parse_kv_pairs(args.json_files)
+    except ValueError:
+        parser.error("Use comma-separated label=target pairs with a non-empty label and target.")
     if not ssh_pairs and not file_pairs:
         print("ERROR: Provide `--ssh-nodes label=alias,...` or `--json-files label=file.json,...`.", file=sys.stderr)
         return 2

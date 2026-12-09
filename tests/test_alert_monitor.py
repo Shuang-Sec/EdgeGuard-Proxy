@@ -1,8 +1,11 @@
 import base64
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import hmac
 import importlib.util
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,6 +13,8 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,6 +28,11 @@ def load_module(name: str, rel_path: str):
 
 
 mon_mod = load_module("alert_monitor", "scripts/alert-monitor.py")
+
+
+def without_alert_environment():
+    # 只替换告警器看到的环境；Windows 进程环境里的空值无法通过清空后重建来保留。
+    return patch.object(mon_mod, "os", SimpleNamespace(**(vars(os) | {"environ": {}})))
 
 
 def healthy_report(**overrides):
@@ -50,6 +60,73 @@ def healthy_report(**overrides):
 
 
 class TestAlertMonitor(unittest.TestCase):
+    def test_partial_measurement_cannot_be_evaluated_as_healthy(self):
+        complete = healthy_report()
+        no_timer = dict(complete["services"])
+        del no_timer["sync-caddy-hysteria2-cert.timer"]
+        for report in ({"tls_cert_days_remaining": 30}, healthy_report(services=no_timer),
+                       healthy_report(healthy="false"), healthy_report(services={}),
+                       healthy_report(xray_errors_in_window=None),
+                       healthy_report(real_fallback_sessions_in_window=-1),
+                       {k: v for k, v in complete.items() if k != "masquerade_root_http"}):
+            with self.subTest(fields=list(report)), self.assertRaises(ValueError):
+                mon_mod.evaluate_alerts(report)
+
+    def test_only_a_complete_healthy_sample_can_clear_an_active_incident(self):
+        # 发送边界用替身；实际运行 CLI 的采集、阈值、持久化和去重逻辑。
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            state, sample = folder / "state.json", folder / "report.json"
+            old = b'{"active":true,"fingerprint":"previous","last_sent_ts":1}'
+            state.write_bytes(old)
+            argv = ["monitor", "--env-file", str(folder / "unused"), "--state-file", str(state),
+                    "--input-json", str(sample)]
+            with without_alert_environment(), patch.object(sys, "argv", argv), \
+                    patch.object(mon_mod, "dispatch_notifications", return_value=(["fixture"], [])) as send:
+                for raw in ('{"tls_cert_days_remaining":30}', '[true]', '{"private-marker"'):
+                    sample.write_text(raw, encoding="utf-8")
+                    out = io.StringIO()
+                    with redirect_stdout(out), redirect_stderr(out):
+                        self.assertEqual(mon_mod.main(), 2)
+                    self.assertIn("report_unavailable", out.getvalue())
+                    self.assertNotIn("private-marker", out.getvalue())
+                    self.assertNotIn("HEALTHY", out.getvalue())
+                    self.assertEqual(state.read_bytes(), old)
+                    send.assert_not_called()
+                sample.write_text(json.dumps(healthy_report()), encoding="utf-8")
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(mon_mod.main(), 0)
+                    self.assertEqual(mon_mod.main(), 0)
+                send.assert_called_once()
+                self.assertEqual(send.call_args.kwargs["payload"]["event"], "recovery")
+                self.assertFalse(json.loads(state.read_text("utf-8"))["active"])
+
+    def test_collector_errors_and_timeout_never_send_recovery(self):
+        # 正常巡检用退出码 1 携带异常报告；执行错误、矛盾的报告或超时不能当成健康。
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            old = b'{"active":true,"fingerprint":"previous","last_sent_ts":1}'
+            state.write_bytes(old)
+            argv = ["monitor", "--state-file", str(state), "--env-file", str(Path(tmp) / "unused")]
+            with without_alert_environment(), patch.object(sys, "argv", argv), \
+                    patch.object(mon_mod, "dispatch_notifications", return_value=(["fixture"], [])) as send:
+                for item in (subprocess.CompletedProcess([], 255, json.dumps(healthy_report()), ""),
+                             subprocess.CompletedProcess([], 1, json.dumps(healthy_report()), ""),
+                             subprocess.CompletedProcess([], 1, "", ""),
+                             subprocess.TimeoutExpired("private-marker", 60)):
+                    out = io.StringIO()
+                    with patch.object(mon_mod.subprocess, "run", side_effect=[item]), redirect_stdout(out), redirect_stderr(out):
+                        self.assertEqual(mon_mod.main(), 2)
+                    self.assertIn("report_unavailable", out.getvalue())
+                    self.assertNotIn("private-marker", out.getvalue())
+                    self.assertEqual(state.read_bytes(), old)
+                    send.assert_not_called()
+                degraded = subprocess.CompletedProcess([], 1, json.dumps(healthy_report(healthy=False)), "")
+                with patch.object(mon_mod.subprocess, "run", return_value=degraded), redirect_stdout(io.StringIO()):
+                    self.assertEqual(mon_mod.main(), 0)
+                self.assertEqual(send.call_args.kwargs["payload"]["event"], "alert")
+                self.assertTrue(json.loads(state.read_text("utf-8"))["active"])
+
     def test_healthy_report_triggers_zero_alerts(self):
         self.assertEqual(mon_mod.evaluate_alerts(healthy_report()), [])
         # Exact boundary values just safe (15 days cert, 9 fallbacks, 4 errors)
