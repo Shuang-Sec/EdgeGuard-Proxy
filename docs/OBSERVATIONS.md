@@ -7,6 +7,7 @@
 | VPS | [服务端告警](MONITORING.md)读取五个服务状态、证书及计数。完整健康报告可结束上一轮告警。 | 采集超时、报告残缺或退出码与报告矛盾：记录 `report_unavailable`、退出 2，不发送恢复通知，也不改旧状态。 |
 | 维护者本机 | `python3 scripts/multi-node-check.py --json-files node-a=report.json --json` 汇总已保存的读数。 | 空服务表、非布尔健康标记和 SSH 错误都不能得到 `all_healthy: true`；查看每个节点的 `error`。 |
 | 客户端本机 | `python3 scripts/edgeguard-dash.py --tui --json` 查看一次控制器快照。 | 控制器断开或显式运行的自检未通过时，单次 TUI 退出 1。网页模式会清除旧读数并重新寻找控制器；缺失的路由单列为未知。查看状态只读取控制器，手动运行自检会请求测试端点。 |
+| 发生掉速的设备 | [三路同目标对照](LINE_DIAGNOSTICS.md) 固定两条代理通道，和不经显式代理的请求并行测量，保存脱敏逐轮结果。 | 不完整的采样退出 2；连续配对时延差、单侧失败和同轮多侧失败分别读。 |
 | 客户端本机 | `scripts/verify-client.py` 的 DNS 检查逐轮统计。 | 名称服务临时失败、工具不可用、返回无效 JSON 或轮次未采齐均不足以标记全部通过。一次 IPv6 连接失败不是永久阻断的证明。 |
 | 调优前的本机 | `python3 scripts/tune-brutal.py --skip-download --json` 可离线预览带宽预算；要读 Linux UDP 计数，另加自己的 `--vps-ssh` 别名。 | `vps_telemetry.status` 为 `measured` 时，增量 0 才是实测零；`unavailable`、`counter_reset`、`not_requested` 的增量均为 `null`。模拟输入标记为 `simulated`。无可用读数时不允许 `--apply`；若明确应用有效模拟数据，它仍只是模拟结果。 |
 
