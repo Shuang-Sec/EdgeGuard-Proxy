@@ -55,7 +55,9 @@ Use Ubuntu 22.04/24.04 or Debian 12 (`amd64` / `arm64`) with a public IPv4. Poin
 
 ## Field results
 
-**December 9, 2026 (UTC+08:00), from one Windows / Mihomo test point to one ARM64 VPS.** All three paths passed **20/20** HTTPS/TLS checks in the morning and **6/6** in the final morning repeat. At 14:47, the new sampler returned **6/6** each for direct, Hysteria 2, and VLESS-WebSocket. The 72-hour Caddy log reviewed that morning included **29,331** WebSocket upgrades, **12** responses with status `499`, and no site `5xx` entries.
+**December 9, 2026 at 18:19 (UTC+08:00): the maintainer upgraded the components on the ARM64 VPS.** The site and client settings stayed in place. Direct, Hysteria 2, and VLESS-WebSocket each passed **6/6** HTTPS checks both before and after the upgrade. The maintainer's build includes dependency fixes; see the [release status](docs/RELEASE_STATUS.md) for the public installer.
+
+From the same Windows / Mihomo test point, all three paths passed **20/20** HTTPS/TLS checks in the morning and **6/6** in the final morning repeat. The 72-hour Caddy log reviewed that morning included **29,331** WebSocket upgrades, **12** responses with status `499`, and no site `5xx` entries.
 
 | Experiment | Observation |
 | --- | --- |
@@ -65,7 +67,7 @@ Use Ubuntu 22.04/24.04 or Debian 12 (`amd64` / `arm64`) with a public IPv4. Poin
 
 [Read test conditions, versions, and verification steps →](docs/RUNTIME_EVIDENCE.md) · [Historical benchmarks](docs/BENCHMARKS.md)
 
-These observations apply to the tested site, client, and windows. Upgrade counts do not measure the entire tunnel lifetime. The switch tests cover new requests; long-lived connection continuity was not tested. The live configuration could not be traced to an exact Git commit.
+These observations apply to the tested site, client, and windows. WebSocket upgrade counts do not measure the entire tunnel lifetime. The switch tests cover new requests; long-lived connection continuity was not tested. The 18:19 check verified the new binaries and their checksums; the existing site configuration stayed in place.
 
 ## Documentation
 

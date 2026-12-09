@@ -55,7 +55,9 @@ python3 scripts/render-configs.py --example-check --output-dir .tmp-edgeguard-pr
 
 ## 运行实测
 
-**2026-12-09（北京时间），一台 ARM64 VPS、一个 Windows / Mihomo 测试点。** 早间三条路径各 **20/20** 通过 HTTPS/TLS 校验，末次再测各 **6/6**。14:47 使用新采样器，直连、Hysteria 2 和 VLESS-WebSocket 再各 **6/6** 成功。早间汇总的同站 72 小时 Caddy 日志记录 **29,331** 次 WebSocket 升级和 **12** 条 `499`，无本站 `5xx`。
+**2026-12-09 18:19（北京时间），维护者的 ARM64 VPS 完成组件升级。** 保留原站点与客户端配置；切换前后各做 6 轮 HTTPS 实测，直连、Hysteria 2 和 VLESS-WebSocket 均为 **6/6**。这是维护者部署的依赖修复版，公开的 `v3.0.0` 安装包状态另见[候选发布说明](docs/RELEASE_STATUS.md)。
+
+同一测试点早间三条路径各 **20/20** 通过 HTTPS/TLS 校验，末次再测各 **6/6**。早间汇总的同站 72 小时 Caddy 日志记录 **29,331** 次 WebSocket 升级和 **12** 条 `499`，无本站 `5xx`。
 
 | 实验 | 观测结果 |
 | --- | --- |
@@ -65,7 +67,7 @@ python3 scripts/render-configs.py --example-check --output-dir .tmp-edgeguard-pr
 
 [查看采样口径、组件版本与复核方法 →](docs/RUNTIME_EVIDENCE.md) · [历史基准](docs/BENCHMARKS.md)
 
-这些观测限于当时的站点、客户端和测试窗口。WebSocket 升级计数不覆盖隧道全程；切换只验证新请求，未验证长连接连续性。现场配置未能对应到唯一 Git 提交。
+这些观测限于当时的站点、客户端和测试窗口。WebSocket 升级计数不覆盖隧道全程；切换只验证新请求，未验证长连接连续性。18:19 的新进程已核对版本和构建摘要，沿用的站点配置没有重新由仓库模板生成。
 
 ## 文档导航
 
